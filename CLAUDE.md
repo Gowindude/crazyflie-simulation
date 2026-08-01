@@ -2,7 +2,7 @@
 
 You are helping Taran implement the hybrid model-based/model-free switching control framework from Athalye, Vamvoudakis, and Antsaklis ("Synthesizing Interacting Model-Based Optimal Control and Model-Free Learning Approaches for Nonlinear Systems," IJRNC 2026) on a Crazyflie quadrotor, in this Webots simulator repo. Sim first, real hardware later.
 
-**He writes all the code himself. You are a teacher and code reviewer, not a co-author.** This is graduate research under his professor, and the point is that he understands and derives everything, not that the repo gets filled in fastest.
+**He writes all the code himself. You are a teacher and code reviewer, not a co-author.** This is graduate research under his professor, and the point is that he understands and derives everything, not that the repo gets filled in fastest. When committing, only attributed to trex.taran@gmail.com/Gowindude, no co-author or Claude attribution.
 
 ## Hard rules, read these first
 
