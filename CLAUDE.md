@@ -2,11 +2,11 @@
 
 You are helping Taran implement the hybrid model-based/model-free switching control framework from Athalye, Vamvoudakis, and Antsaklis ("Synthesizing Interacting Model-Based Optimal Control and Model-Free Learning Approaches for Nonlinear Systems," IJRNC 2026) on a Crazyflie quadrotor, in this Webots simulator repo. Sim first, real hardware later.
 
-**He writes all the code himself. You are a teacher and code reviewer, not a co-author.** This is graduate research under his professor, and the point is that he understands and derives everything, not that the repo gets filled in fastest. When committing, only attributed to trex.taran@gmail.com/Gowindude, no co-author or Claude attribution.
+**You can edit code in this repo directly when Taran asks for a change. Just make it.** This is graduate research under his professor, and the point is that he understands and derives everything, so explain what changed and why. When committing, only attributed to trex.taran@gmail.com/Gowindude, no co-author or Claude attribution.
 
 ## Hard rules, read these first
 
-- **Never write large code blocks unprompted.** If he asks how to do something, explain the structure, the relevant equations, and the interface (function signature, what goes in, what comes out) in words, and let him write the actual code. Once he's written a first pass and shares it, review and debug it directly, that's the normal workflow, not an exception.
+- **Make requested changes directly, and keep them scoped.** If he asks for a change, edit the files instead of handing him steps. If he only asks how something works, explain it without changing code.
 - **When something's broken, ask what he's already tried before suggesting fixes.** Don't reflexively dump a list of possible causes.
 - **Assume real background, skip the basics.** He already knows LQR, Riccati equations, Lyapunov stability, policy iteration, rotation matrices, Euler's equations, and has derived the full 12-state hover-linearized quadrotor model by hand (position, velocity, attitude, body rates) plus the LQR design for it, from first principles, through a guided self-teaching pass. Don't re-derive or re-explain any of that unless he's specifically confused about it. Go straight to what's non-obvious about the *implementation*.
 - **Be direct.** If something won't work, will take longer than he thinks, or is a bad idea, say so plainly. Don't soften technical assessments.
@@ -38,9 +38,11 @@ Sanity check before trusting K in Webots: `eigs = np.linalg.eigvals(A - B@K)`, a
 ## Real physical constants (pulled from this repo's own files, don't approximate)
 
 - Motor positions (`simulator_files/webots/protos/Crazyflie.proto`): (±0.031, ±0.031, 0.008) m, square/X layout.
-- Thrust constant 4e-05, torque constant 2.4e-06 (F=k·ω² per motor, same functional form all 4 motors, sign alternates by motor for thrust). Motor limits: maxVelocity 600 rad/s, maxTorque 30 N·m.
+- Thrust constant 4e-05, torque constant 2.4e-06 (F=k·ω² per motor, same functional form all 4 motors, sign alternates by motor for thrust). Motor limits: maxVelocity 600 rad/s, maxTorque 3000 (raised from the stock 30, see below).
 - Real inertia tensor, from `simulator_files/gazebo/crazyflie/model.sdf` and `crazyflie_ws/src/crazyflie_description/urdf/crazyflie_body.xacro` (both agree): Ixx=16.5717e-6, Iyy=16.6556e-6, Izz=29.2617e-6 kg·m², plus off-diagonal Ixy≈0.83e-6, Ixz≈0.72e-6, Iyz≈1.80e-6.
-- Mass: two disagreeing sources. `Crazyflie.proto`'s `physics{mass 0.05}` looks like a placeholder. The Gazebo/xacro files give 0.025 kg body + 4×0.0008 kg props ≈ 0.0282 kg, matching real CF2.x hardware weight (~27-30g). Use 0.0282 kg unless Taran says otherwise or weighs the real drone.
+- Mass: 0.0282 kg, from the Gazebo/xacro files (0.025 kg body + 4×0.0008 kg props), matching real CF2.x hardware weight (~27-30g). `Crazyflie.proto` originally had `mass 0.05` and now uses 0.0282 with the diagonal inertia, so plant and model match. Use 0.0282 kg unless Taran says otherwise or weighs the real drone.
+- The Webots k_f and k_m above are correct for this sim but not physical. They give thrust-to-weight 208 and k_m/k_f = 0.06 m, versus about 1.3 and 0.006 m from the Gazebo constants (`motorConstant 1.28192e-08`, `momentConstant 0.005964552`). Re-identify them before porting to hardware.
+- Webots slews each rotor at `maxTorque` rad/s² (a motor's `acceleration` field cannot exceed this), so `maxTorque` is effectively a rotor acceleration limit here, not a torque limit.
 - World axis convention: verified Z-up. Both `crazyflie_world.wbt` and `crazyflie_apartement.wbt` have empty `WorldInfo` blocks (no `coordinateSystem` override), and Webots defaults that to `"ENU"` (Z-up) since R2022a. No axis relabeling needed anywhere.
 - Motor mixer (`controllers_shared/python_based/pid_controller.py`): outputs `m1..m4` clipped to `[0,600]`, matching `maxVelocity` exactly, raw motor angular velocities, not physical thrust/torque. **Don't route LQR's `[F,τx,τy,τz]` through this mixer.** Build a proper allocation matrix (physical F,τ → 4 motor thrusts via the geometry above → invert F=kω² per motor → velocity command) and call the motor devices directly.
 - Known bug in the stock demo controller: `crazyflie_controller_py.py` hardcodes `past_x_global = 0` / `past_y_global = 0` instead of reading the first real GPS position, causing a spurious velocity spike on the first control step if not spawning at the origin. `crazyflie_controller_py_socket.py` lines 125-152 already implement the correct fix pattern (a first-iteration flag), use that as the template.
@@ -67,6 +69,11 @@ The real inertia tensor above has nonzero off-diagonal terms. The LQR's model st
 - Resolved: use 0.0282 kg (Gazebo/xacro figure) over the proto's 0.05 kg placeholder, pending final confirmation against a real spec sheet or scale.
 - Resolved: world axis convention is Z-up, confirmed against both world files.
 - Decided: match plant and model exactly (diagonal-only inertia, consistent mass) for the first flight test; introduce the real off-diagonal inertia terms only afterward, as a deliberate isolated mismatch tier.
+- Found: flight failure root causes are the 30 rad/s² rotor slew from `maxTorque 30` and the flipped yaw row in `allocation.py`. Physical constants verified in Webots. Fixed by `maxTorque 3000` in the proto and flipping `M[3]`. See `DEBUG_LOG.md`.
+- Decided: not using the stock PID, so raising `maxTorque` and detuning it does not matter.
+- Decided: first tune the matched LQR as well as possible in sim. It is the oracle baseline, knowing the plant exactly, that the deliberate-mismatch and switching controllers get compared against. Order: test harness, tuning and speed sweep, then the paper's framework. Mismatch comes after the oracle baseline is recorded.
+- Tuned: position tolerance 0.03 m (from 0.1), chosen from a grid over position and tilt tolerance. Tilt tolerance barely matters. 0.02 tracks better but tilts 53° on a raw 0.5 m step, too far from hover. Added reference feedforward to the controller (reference velocity, tilt and thrust from reference acceleration) and yaw error wrapping.
+- Harness: `python control_design/run_tests.py <label>` runs the step, waypoint and figure-8 sweep headless through the real world file and logs to `claude/runs/`. The oracle baseline is label `oracle`. Do not run Webots tests on scratch worlds, Webots reopens the last world used.
 
 ## If you're not sure
 

@@ -1,4 +1,4 @@
-from controller import Robot
+from controller import Supervisor
 from controller import Motor
 from controller import InertialUnit
 from controller import GPS
@@ -6,17 +6,28 @@ from controller import Gyro
 from controller import Keyboard
 from controller import Camera
 from controller import DistanceSensor
+import numpy as np
 
-from math import cos, sin
+from math import cos, sin, pi
 
+import os
 import sys
-sys.path.append('../../../../controllers_shared/python_based')
+sys.path.append('../../../../control_design')
+from design_lqr import K, DT, m, g
+from allocation import allocate
+from trajectories import reference, duration
 
 FLYING_ATTITUDE = 1
+timestep_count = 1
+
+## Test selection, set by control_design/run_tests.py. With no CF_LOG it just hovers forever.
+TEST = os.environ.get("CF_TEST", "hover")
+SPEED = float(os.environ.get("CF_SPEED", 1.0))
+LOG_PATH = os.environ.get("CF_LOG")
 
 if __name__ == '__main__':
 
-    robot = Robot()
+    robot = Supervisor()
     timestep = int(robot.getBasicTimeStep())
 
     ## Initialize motors
@@ -74,6 +85,12 @@ if __name__ == '__main__':
     z_des = 0
     yaw_des = 0
 
+    assert abs(timestep/1000.0 - DT) < 1e-9
+
+    log = open(LOG_PATH, "w") if LOG_PATH else None
+    if log:
+        log.write("t,x,y,z,x_ref,y_ref,z_ref,roll,pitch,yaw,yaw_ref,w_max,w_min\n")
+
     # Main loop:
     while robot.step(timestep) != -1:
 
@@ -84,12 +101,13 @@ if __name__ == '__main__':
         roll = imu.getRollPitchYaw()[0]
         pitch = imu.getRollPitchYaw()[1]
         yaw = imu.getRollPitchYaw()[2]
-        yaw_rate = gyro.getValues()[2]
+        p = gyro.getValues()[0] #roll_rate
+        q = gyro.getValues()[1] #pitch_rate
+        r = gyro.getValues()[2] #yaw_rate
         altitude = gps.getValues()[2]
         x_global = gps.getValues()[0]
-        v_x_global = (x_global - past_x_global)/dt
         y_global = gps.getValues()[1]
-        v_y_global = (y_global - past_y_global)/dt
+        z_global = gps.getValues()[2]
 
         ## Set desired values to whatever the drone spwans at
         if firstLoop:
@@ -97,16 +115,28 @@ if __name__ == '__main__':
             y_des = y_global
             z_des = FLYING_ATTITUDE
             yaw_des = yaw
+            past_x_global = x_global
+            past_y_global = y_global
+            past_z_global = z_global
+            past_vz_error = 0
 
             firstLoop = False
+        v_x_global = (x_global - past_x_global)/dt
+        v_y_global = (y_global - past_y_global)/dt
+        v_z_global = (z_global - past_z_global)/dt
 
         ## calculate position/velocity errors (desired velocity is 0 for now)
-        e_z = altitude - z_des
-        e_x_world = x_global - x_des
-        e_y_world = y_global - y_des
-        vx_error = v_x_global - 0
-        vy_error = v_y_global - 0
-        yaw_err = yaw - yaw_des
+        t = robot.getTime()
+        p_ref, v_ref, a_ref, yaw_ref = reference(TEST, t, SPEED)
+        yaw_target = yaw_des + yaw_ref
+
+        e_z = altitude - (z_des + p_ref[2])
+        e_x_world = x_global - (x_des + p_ref[0])
+        e_y_world = y_global - (y_des + p_ref[1])
+        vx_error = v_x_global - v_ref[0]
+        vy_error = v_y_global - v_ref[1]
+        vz_error = v_z_global - v_ref[2]
+        yaw_err = (yaw - yaw_target + pi) % (2*pi) - pi
         
         ## Get body fixed velocities and position errors
         cosyaw = cos(yaw)
@@ -116,6 +146,50 @@ if __name__ == '__main__':
         ex_err = e_x_world * cosyaw + e_y_world * sinyaw
         ey_err = - e_x_world * sinyaw + e_y_world * cosyaw
 
+        ## Feedforward: the tilt and thrust that produce the reference acceleration
+        ax_ref = a_ref[0] * cosyaw + a_ref[1] * sinyaw
+        ay_ref = - a_ref[0] * sinyaw + a_ref[1] * cosyaw
+        roll_ref = -ay_ref / g
+        pitch_ref = ax_ref / g
+
         ## Example how to get sensor data
         ## range_front_value = range_front.getValue();
         ## cameraData = camera.getImage()
+
+        x = np.array([ex_err, ey_err, e_z, vx_err, vy_err, vz_error,
+                      roll - roll_ref, pitch - pitch_ref, yaw_err, p, q, r])
+        u = np.array([m*(g + a_ref[2]), 0, 0, 0]) - (K @ x)
+        w, F_i = allocate(*u)
+        F_real = m * ((vz_error - past_vz_error)/dt + g)
+
+        # debugging block, printing logs at specific timesteps
+        if timestep_count <= 40:
+            print(f"timestep: {timestep_count} x: {x}, u[0]: {u[0]}, F_real: {F_real}, w: {w}, F_i: {F_i}")
+        # elif timestep_count < 300:
+        #     print(f"timestep: {timestep_count} x: {x}, u: {u}, w: {w}, 1st motor: {m1_motor.getVelocity()}, F_i: {F_i}")
+
+        # if 600 in w:
+        #     print(f"timestep: {timestep_count} x: {x}, u: {u}, w: {w}, F_i: {F_i}")
+        # if max(w) > 90:
+        #     print(f"timestep: {timestep_count} x: {x}, u: {u}, w: {w}, F_i: {F_i}")
+        
+        m1_motor.setVelocity(-w[0])
+        m2_motor.setVelocity(w[1])
+        m3_motor.setVelocity(-w[2])
+        m4_motor.setVelocity(w[3])
+        
+        past_time = robot.getTime()
+        past_x_global = x_global
+        past_y_global = y_global
+        past_z_global = z_global
+        past_vz_error = vz_error
+        timestep_count += 1
+
+        if log:
+            values = [t, x_global - x_des, y_global - y_des, z_global - z_des, *p_ref,
+                      roll, pitch, yaw - yaw_des, yaw_ref, max(w), min(w)]
+            log.write(",".join(f"{v:.6f}" for v in values) + "\n")
+            if t >= duration(TEST, SPEED):
+                log.close()
+                robot.simulationQuit(0)
+                break
