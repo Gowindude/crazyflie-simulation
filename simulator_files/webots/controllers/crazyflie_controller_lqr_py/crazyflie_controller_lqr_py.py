@@ -17,6 +17,7 @@ from design_lqr import K, DT, m, g
 from allocation import allocate
 from trajectories import reference, duration
 from mismatch import MismatchMonitor
+from gusts import parse, force_at
 
 FLYING_ATTITUDE = 1
 timestep_count = 1
@@ -25,6 +26,7 @@ timestep_count = 1
 TEST = os.environ.get("CF_TEST", "hover")
 SPEED = float(os.environ.get("CF_SPEED", 1.0))
 LOG_PATH = os.environ.get("CF_LOG")
+GUST = parse(os.environ.get("CF_GUST"))
 
 if __name__ == '__main__':
 
@@ -89,12 +91,14 @@ if __name__ == '__main__':
     assert abs(timestep/1000.0 - DT) < 1e-9
 
     monitor = MismatchMonitor()
+    body = robot.getSelf()
 
     log = open(LOG_PATH, "w") if LOG_PATH else None
     if log:
         log.write("t,x,y,z,x_ref,y_ref,z_ref,roll,pitch,yaw,yaw_ref,w_max,w_min,"
                   "eta2,den,x_norm,anchored,"
-                  "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r,du_F,du_tx,du_ty,du_tz\n")
+                  "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r,du_F,du_tx,du_ty,du_tz,"
+                  "gust_fx,gust_fy,gust_fz\n")
 
     # Main loop:
     while robot.step(timestep) != -1:
@@ -184,6 +188,11 @@ if __name__ == '__main__':
         m2_motor.setVelocity(w[1])
         m3_motor.setVelocity(-w[2])
         m4_motor.setVelocity(w[3])
+
+        # world-frame gust, applied over the next step only, so it is re-added every step it is active
+        gust = force_at(GUST, t)
+        if gust.any():
+            body.addForce(gust.tolist(), False)
         
         past_time = robot.getTime()
         past_x_global = x_global
@@ -195,7 +204,7 @@ if __name__ == '__main__':
         if log:
             values = [t, x_global - x_des, y_global - y_des, z_global - z_des, *p_ref,
                       roll, pitch, yaw - yaw_des, yaw_ref, max(w), min(w),
-                      eta2, den, x_norm, anchored, *x, *du]
+                      eta2, den, x_norm, anchored, *x, *du, *gust]
             log.write(",".join(f"{v:.6f}" for v in values) + "\n")
             if t >= duration(TEST, SPEED):
                 log.close()
