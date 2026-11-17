@@ -1,8 +1,11 @@
+import os
+
 import numpy as np
 
 STEP_TIME = 1.0
-STEP_SIZE = 0.5
-YAW_STEP = 0.5
+# overridable so the eta floor sweep can use small, unsaturated steps
+STEP_SIZE = float(os.environ.get("CF_STEP_SIZE", 0.5))
+YAW_STEP = float(os.environ.get("CF_YAW_STEP", 0.5))
 
 SEGMENT_TIME = 2.0
 HOLD_TIME = 1.0
