@@ -16,6 +16,7 @@ sys.path.append('../../../../control_design')
 from design_lqr import K, DT, m, g
 from allocation import allocate
 from trajectories import reference, duration
+from mismatch import MismatchMonitor
 
 FLYING_ATTITUDE = 1
 timestep_count = 1
@@ -87,9 +88,13 @@ if __name__ == '__main__':
 
     assert abs(timestep/1000.0 - DT) < 1e-9
 
+    monitor = MismatchMonitor()
+
     log = open(LOG_PATH, "w") if LOG_PATH else None
     if log:
-        log.write("t,x,y,z,x_ref,y_ref,z_ref,roll,pitch,yaw,yaw_ref,w_max,w_min\n")
+        log.write("t,x,y,z,x_ref,y_ref,z_ref,roll,pitch,yaw,yaw_ref,w_max,w_min,"
+                  "eta2,den,x_norm,anchored,"
+                  "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r,du_F,du_tx,du_ty,du_tz\n")
 
     # Main loop:
     while robot.step(timestep) != -1:
@@ -158,7 +163,9 @@ if __name__ == '__main__':
 
         x = np.array([ex_err, ey_err, e_z, vx_err, vy_err, vz_error,
                       roll - roll_ref, pitch - pitch_ref, yaw_err, p, q, r])
-        u = np.array([m*(g + a_ref[2]), 0, 0, 0]) - (K @ x)
+        du = -(K @ x)
+        u = np.array([m*(g + a_ref[2]), 0, 0, 0]) + du
+        eta2, den, x_norm, anchored = monitor.update(x, du)
         w, F_i = allocate(*u)
         F_real = m * ((vz_error - past_vz_error)/dt + g)
 
@@ -187,7 +194,8 @@ if __name__ == '__main__':
 
         if log:
             values = [t, x_global - x_des, y_global - y_des, z_global - z_des, *p_ref,
-                      roll, pitch, yaw - yaw_des, yaw_ref, max(w), min(w)]
+                      roll, pitch, yaw - yaw_des, yaw_ref, max(w), min(w),
+                      eta2, den, x_norm, anchored, *x, *du]
             log.write(",".join(f"{v:.6f}" for v in values) + "\n")
             if t >= duration(TEST, SPEED):
                 log.close()
