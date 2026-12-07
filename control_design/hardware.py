@@ -89,3 +89,15 @@ def allocator(p):
 def thrust_to_weight(p):
     per_motor = p["thrust_cap"] if p["thrust_cap"] else p["k_f"] * p["w_max"] ** 2
     return 4 * per_motor / (p["mass"] * G)
+
+
+def w_limit(p):
+    """Highest rotor speed the allocation can command: the thrust cap if there is one, else w_max."""
+    return (p["thrust_cap"] / p["k_f"]) ** 0.5 if p["thrust_cap"] else float(p["w_max"])
+
+
+def saturated_steps(d, p=None):
+    """Steps in a log where any rotor command hit zero or the limit (log has 6 decimals, hence the margin)."""
+    import numpy as np
+    lim = w_limit(PROFILE if p is None else p)
+    return int(np.sum((d["w_min"] <= 0) | (d["w_max"] >= lim - 1e-5)))

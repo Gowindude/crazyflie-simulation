@@ -134,3 +134,12 @@ def test_RH3_2_lqr_stable_at_profile_rate(name):
     p = hardware.PROFILES[name]
     Ad, Bd, _, K = design(np.array(p["inertia"]), dt=p["dt"], mass=p["mass"], tau=p["motor_tau"])
     assert np.abs(np.linalg.eigvals(Ad - Bd @ K)).max() < 1
+
+
+def test_saturation_limit_follows_the_profile():
+    assert hardware.w_limit(hardware.PROFILES["ideal"]) == 600
+    assert hardware.w_limit(hardware.PROFILES["cf21_lighthouse"]) == pytest.approx(sqrt(0.12 / 2.02e-8))  # about 2437
+    p = hardware.PROFILES["cf21_lighthouse"]
+    hover = sqrt(p["mass"] * G / (4 * p["k_f"]))
+    log = {"w_min": np.array([hover, hover, 0.0]), "w_max": np.array([hover, hardware.w_limit(p), hover])}
+    assert hardware.saturated_steps(log, p) == 2          # the hover step is not saturated

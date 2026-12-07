@@ -14,6 +14,7 @@ import sys
 
 import numpy as np
 
+from hardware import saturated_steps
 from mismatch import X_MIN
 from run_tests import run, load, FIG8_SPEEDS
 
@@ -32,7 +33,7 @@ def eta_metrics(d, x_min=X_MIN):
         "max_eta2": d["eta2"].max(),
         "min_xi_crit": xi_crit[i] if i is not None else np.inf,
         "t_min_xi": d["t"][guard][i] if i is not None else np.nan,
-        "sat_steps": int(np.sum((d["w_min"] <= 0) | (d["w_max"] >= 600))),
+        "sat_steps": saturated_steps(d),
     }
 
 

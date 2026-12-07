@@ -87,9 +87,8 @@ CASES = {
 def test_RH2_3_lag_aware_lqr_flies(name):
     test, env, err = CASES[name]
     d = flight(test, "lag16_" + name, **env)
-    cap_w = (P["thrust_cap"] / P["k_f"]) ** 0.5
     airborne = d["t"] > 1.0                          # rotors spin up from rest in the first ~0.3 s
-    sat = int((((d["w_min"] <= 0) | (d["w_max"] >= cap_w - 1e-6)) & airborne).sum())
+    sat = hardware.saturated_steps({k: v[airborne] for k, v in d.items()})
     tilt = np.degrees(np.maximum(np.abs(d["roll"]), np.abs(d["pitch"])))
     late = d["t"] > d["t"][-1] - 0.5
     # score against the true state (t-prefixed columns); ex.. are the estimate the controller used

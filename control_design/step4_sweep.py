@@ -17,6 +17,8 @@ import os
 
 import numpy as np
 
+import hardware
+
 from design_lqr import DT
 from gusts import DEFAULT_FORCE, DEFAULT_DURATION
 from mismatch import X_MIN
@@ -126,7 +128,7 @@ def run_case(c, mismatch):
 
 
 def saturated_steps(d):
-    return int(np.sum((d["w_min"] <= 0) | (d["w_max"] >= 600)))
+    return hardware.saturated_steps(d)
 
 
 def calibrate(write=True):
