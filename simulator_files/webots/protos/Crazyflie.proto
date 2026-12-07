@@ -91,6 +91,8 @@ PROTO Crazyflie [
       }
       Gyro {
       }
+      Accelerometer {
+      }
       InertialUnit {
         name "inertial_unit"
       }

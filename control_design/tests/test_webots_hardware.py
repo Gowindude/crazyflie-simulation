@@ -71,7 +71,7 @@ def test_RH2_2_report_lag_blind_lqr():
     tilt = np.degrees(np.maximum(np.abs(d["roll"]), np.abs(d["pitch"])))
     late = d["t"] > d["t"][-1] - 1.0
     print(f"\n  lag-blind LQR, 0.05 m step: max tilt {tilt.max():.1f} deg, "
-          f"last-second |x error| {np.abs(d['ex'][late]).max() * 100:.2f} cm, max tilt in last second {tilt[late].max():.1f} deg")
+          f"last-second |x error| {np.abs(d['tex'][late]).max() * 100:.2f} cm, max tilt in last second {tilt[late].max():.1f} deg")
 
 
 CASES = {
@@ -92,7 +92,8 @@ def test_RH2_3_lag_aware_lqr_flies(name):
     sat = int((((d["w_min"] <= 0) | (d["w_max"] >= cap_w - 1e-6)) & airborne).sum())
     tilt = np.degrees(np.maximum(np.abs(d["roll"]), np.abs(d["pitch"])))
     late = d["t"] > d["t"][-1] - 0.5
-    final = np.abs(d[err][late]).max() if err else np.abs(np.stack([d["ex"], d["ey"], d["ez"]])[:, late]).max()
+    # score against the true state (t-prefixed columns); ex.. are the estimate the controller used
+    final = np.abs(d["t" + err][late]).max() if err else np.abs(np.stack([d["tex"], d["tey"], d["tez"]])[:, late]).max()
     # estimator check: actual thrust deviation from the lagged rotor speeds vs the controller's estimate.
     # On waypoints this includes the reference feedforward m*a_ref passing through the lag, which the
     # estimate does not track (known gap, extends deviation #5)
@@ -103,3 +104,43 @@ def test_RH2_3_lag_aware_lqr_flies(name):
           f"airborne saturated steps {sat}, thrust-lag estimate error {est_err * 1000:.2f} mN")
     assert tilt.max() < 30
     assert final < 0.01
+
+
+# ---------- RH4: sensing ----------
+
+STATE = "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r".split(",")
+GROUPS = {"pos": slice(0, 3), "vel": slice(3, 6), "att": slice(6, 9), "rates": slice(9, 12)}
+
+
+def est_error(d, after=1.5):
+    est = np.stack([d[c] for c in STATE], 1)
+    true = np.stack([d["t" + c] for c in STATE], 1)
+    e = (est - true)[d["t"] > after]
+    e[:, 8] = (e[:, 8] + np.pi) % (2 * np.pi) - np.pi
+    return {k: float(np.sqrt((e[:, s] ** 2).mean(0)).max()) for k, s in GROUPS.items()}
+
+
+def test_RH4_1_same_seed_bit_identical_different_seed_differs():
+    a = flight("hover", "seed0a", CF_SEED="0")
+    b = flight("hover", "seed0b", CF_SEED="0")
+    c = flight("hover", "seed1", CF_SEED="1")
+    for k in a:
+        assert np.array_equal(a[k], b[k]), k
+    assert not np.array_equal(a["ex"], c["ex"])
+
+
+@pytest.mark.parametrize("name", ["hover", "x0.1"])
+def test_RH4_3_estimate_error_in_flight(name, hover):
+    d = hover if name == "hover" else flight("step_x", "sense_x0.1", CF_STEP_SIZE="0.1")
+    r = est_error(d)
+    print(f"\n  {name}: estimate RMS error pos {r['pos'] * 1000:.2f} mm, vel {r['vel'] * 1000:.1f} mm/s, "
+          f"att {np.degrees(r['att']):.3f} deg, rates {np.degrees(r['rates']):.3f} deg/s")
+    # same bounds as the offline estimator test (RH4.3)
+    assert r["pos"] < 0.01 and r["vel"] < 0.05 and r["att"] < 0.02 and r["rates"] < 0.05
+
+
+def test_RH4_4_controller_uses_the_estimate(hover):
+    """The logged error state the controller acted on is the estimate, not the truth."""
+    est = np.stack([hover[c] for c in STATE], 1)
+    true = np.stack([hover["t" + c] for c in STATE], 1)
+    assert np.abs(est - true)[hover["t"] > 1.5].max() > 1e-4

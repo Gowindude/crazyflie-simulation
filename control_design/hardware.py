@@ -20,7 +20,8 @@ PROFILES = {
     "ideal": {
         "mass": 0.0282, "arm": 0.031, "inertia": FORSTER_INERTIA,
         "k_f": 4e-05, "k_m": 2.4e-06, "w_max": 600, "thrust_cap": None,
-        "motor_tau": 0.0, "dt": 0.008, "world": "crazyflie_world_ideal.wbt", "proto": "CrazyflieIdeal.proto",
+        "motor_tau": 0.0, "dt": 0.008, "sensing": None,
+        "world": "crazyflie_world_ideal.wbt", "proto": "CrazyflieIdeal.proto",
     },
     "cf21_lighthouse": {
         "mass": 0.0317,                 # 29 g + 2.7 g Lighthouse deck (DH2)
@@ -32,6 +33,18 @@ PROFILES = {
         "thrust_cap": 0.12,             # N per motor, firmware THRUST_MAX under battery compensation (DH1)
         "motor_tau": 0.070,             # s, first-order rotor lag (65 to 73 ms measured, arXiv 2404.07837)
         "dt": 0.002,                    # 500 Hz control (DH3)
+        # Sensing (RH4). Controller sees only the estimator's output. None = perfect state (ideal profile).
+        "sensing": {
+            "gyro_nd": 0.014,           # deg/s/sqrt(Hz), BMI088 datasheet
+            "gyro_lpf": 80.0,           # Hz, firmware 2nd-order low-pass
+            "acc_nd": 175e-6,           # g/sqrt(Hz), BMI088 datasheet
+            "acc_lpf": 30.0,            # Hz, firmware 2nd-order low-pass
+            "pos_rate": 50.0,           # Hz, Lighthouse v2 (measured 34 +- 18)
+            "pos_std": 0.0007,          # m per axis, Lighthouse v2 EKF jitter (arXiv 2104.11523)
+            "pos_latency": 0.010,       # s, NOT published, assumed (DH5); measure on hardware
+            "att_ref_std": 0.01,        # rad, attitude reference noise, assumed (low confidence)
+            "att_crossover": 1.0,       # Hz, complementary filter crossover, assumed (low confidence)
+        },
         "world": "crazyflie_world.wbt", "proto": "Crazyflie.proto",
     },
 }

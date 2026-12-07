@@ -19,6 +19,9 @@ from trajectories import reference, duration
 from mismatch import MismatchMonitor
 from gusts import parse, force_at
 from plant import MotorLag
+from hardware import PROFILE
+from sensors import Sensors
+from estimator import Estimator
 
 FLYING_ATTITUDE = 1
 timestep_count = 1
@@ -28,6 +31,8 @@ TEST = os.environ.get("CF_TEST", "hover")
 SPEED = float(os.environ.get("CF_SPEED", 1.0))
 LOG_PATH = os.environ.get("CF_LOG")
 GUST = parse(os.environ.get("CF_GUST"))
+SEED = int(os.environ.get("CF_SEED", 0))
+SENSING = PROFILE["sensing"]
 
 if __name__ == '__main__':
 
@@ -94,6 +99,14 @@ if __name__ == '__main__':
     monitor = MismatchMonitor()
     body = robot.getSelf()
 
+    # Sensing (step R, RH4): plant-side sensor models, controller-side estimator. The controller only
+    # sees the estimate; the true state is logged for analysis. None (ideal profile) = perfect state.
+    if SENSING:
+        accelerometer = robot.getDevice("accelerometer")
+        accelerometer.enable(timestep)
+        sensors = Sensors(SENSING, DT, seed=SEED)
+        estimator = Estimator(SENSING, DT)
+
     # Plant side (not controller logic): rotor speeds lag their commands (profile motor_tau, step R)
     motor_lag = MotorLag(TAU, DT)
     # Controller side: with a 16-state model the lag states are not measured, so they are estimated by
@@ -107,7 +120,8 @@ if __name__ == '__main__':
         log.write("t,x,y,z,x_ref,y_ref,z_ref,roll,pitch,yaw,yaw_ref,w_max,w_min,"
                   "eta2,den,x_norm,anchored,"
                   "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r,du_F,du_tx,du_ty,du_tz,"
-                  "gust_fx,gust_fy,gust_fz,ua_F,ua_tx,ua_ty,ua_tz,w1,w2,w3,w4,wa1,wa2,wa3,wa4\n")
+                  "gust_fx,gust_fy,gust_fz,ua_F,ua_tx,ua_ty,ua_tz,w1,w2,w3,w4,wa1,wa2,wa3,wa4,"
+                  "tex,tey,tez,tevx,tevy,tevz,teroll,tepitch,teyaw,tp,tq,tr\n")
 
     # Main loop:
     while robot.step(timestep) != -1:
@@ -139,9 +153,25 @@ if __name__ == '__main__':
             past_vz_error = 0
 
             firstLoop = False
-        v_x_global = (x_global - past_x_global)/dt
-        v_y_global = (y_global - past_y_global)/dt
-        v_z_global = (z_global - past_z_global)/dt
+
+        # true state, for logging only
+        true_pos = np.array([x_global, y_global, z_global])
+        true_att = np.array([roll, pitch, yaw])
+        true_rates = np.array([p, q, r])
+        true_vel = np.array(body.getVelocity()[:3])
+
+        if SENSING:
+            meas = sensors.measure(robot.getTime(), true_pos, true_att, true_rates, accelerometer.getValues())
+            est = estimator.update(meas)
+            roll, pitch, yaw = est["att"]
+            p, q, r = est["rates"]
+            x_global, y_global, z_global = est["pos"]
+            altitude = z_global
+            v_x_global, v_y_global, v_z_global = est["vel"]
+        else:
+            v_x_global = (x_global - past_x_global)/dt
+            v_y_global = (y_global - past_y_global)/dt
+            v_z_global = (z_global - past_z_global)/dt
 
         ## calculate position/velocity errors (desired velocity is 0 for now)
         t = robot.getTime()
@@ -176,6 +206,15 @@ if __name__ == '__main__':
 
         x12 = np.array([ex_err, ey_err, e_z, vx_err, vy_err, vz_error,
                         roll - roll_ref, pitch - pitch_ref, yaw_err, p, q, r])
+
+        # the same error state from the true state (logged only, never used for control)
+        t_e = true_pos - np.array([x_des, y_des, z_des]) - p_ref
+        t_v = true_vel - v_ref
+        tcy, tsy = cos(true_att[2]), sin(true_att[2])
+        x12_true = np.array([t_e[0] * tcy + t_e[1] * tsy, -t_e[0] * tsy + t_e[1] * tcy, t_e[2],
+                             t_v[0] * tcy + t_v[1] * tsy, -t_v[0] * tsy + t_v[1] * tcy, t_v[2],
+                             true_att[0] - roll_ref, true_att[1] - pitch_ref,
+                             (true_att[2] - yaw_target + pi) % (2*pi) - pi, *true_rates])
         x = np.concatenate([x12, ua_hat]) if NX == 16 else x12
         du = -(K @ x)
         u = np.array([m*(g + a_ref[2]), 0, 0, 0]) + du
@@ -216,9 +255,9 @@ if __name__ == '__main__':
         timestep_count += 1
 
         if log:
-            values = [t, x_global - x_des, y_global - y_des, z_global - z_des, *p_ref,
-                      roll, pitch, yaw - yaw_des, yaw_ref, max(w), min(w),
-                      eta2, den, x_norm, anchored, *x12, *du, *gust, *ua_logged, *w, *w_act]
+            values = [t, true_pos[0] - x_des, true_pos[1] - y_des, true_pos[2] - z_des, *p_ref,
+                      true_att[0], true_att[1], true_att[2] - yaw_des, yaw_ref, max(w), min(w),
+                      eta2, den, x_norm, anchored, *x12, *du, *gust, *ua_logged, *w, *w_act, *x12_true]
             log.write(",".join(f"{v:.6f}" for v in values) + "\n")
             if t >= duration(TEST, SPEED):
                 log.close()
