@@ -9,7 +9,7 @@ i.e. xi^2 eta2 > den (Eq. 40 in weighted norms, PAPER_DEVIATIONS #2). Equality d
 """
 import numpy as np
 
-from design_lqr import Q, R, DT
+from design_lqr import Q_STATE as Q, R, DT
 from mismatch import X_MIN
 
 STATE_COLS = ["ex", "ey", "ez", "evx", "evy", "evz", "eroll", "epitch", "eyaw", "p", "q", "r"]

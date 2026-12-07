@@ -27,16 +27,18 @@ X_MIN = float(os.environ.get("CF_XMIN", 1.0))
 
 
 class MismatchMonitor:
-    def __init__(self, x_min=X_MIN, Ad=Ad, Bd=Bd):
-        """Ad, Bd: the model x_m is propagated with. Defaults to the controller's model (design_lqr)."""
+    def __init__(self, x_min=X_MIN, Ad=Ad, Bd=Bd, qh=None):
+        """Ad, Bd: the model x_m is propagated with. Defaults to the controller's model (design_lqr).
+        qh: sqrt of the state weight diagonal, defaults to the controller's (zeros on lag states)."""
         self.x_min = x_min
         self.Ad, self.Bd = Ad, Bd
+        self.qh = QH if qh is None else qh
         self.x_m = None
 
     def update(self, x, du):
         """Call once per control step with the 12-state error x and the deviation input du = -K x
         about to be applied. Returns (eta2, den, x_norm, anchored), all in weighted norms."""
-        x_norm = float(np.linalg.norm(QH * x))
+        x_norm = float(np.linalg.norm(self.qh * x))
 
         if self.x_m is None and x_norm > self.x_min:
             self.x_m = x.copy()
@@ -48,7 +50,7 @@ class MismatchMonitor:
         if anchored:
             eta = x - self.x_m
             eta[8] = (eta[8] + pi) % (2 * pi) - pi  # yaw error is wrapped, x_m is not
-            eta2 = float(np.sum((QH * eta) ** 2))
+            eta2 = float(np.sum((self.qh * eta) ** 2))
             self.x_m = self.Ad @ self.x_m + self.Bd @ du
 
         den = x_norm ** 2 + float(np.sum((RH * du) ** 2))

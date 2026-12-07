@@ -132,5 +132,5 @@ def test_RH4_5_ideal_profile_allocation_is_unchanged():
 @pytest.mark.parametrize("name", hardware.PROFILES)
 def test_RH3_2_lqr_stable_at_profile_rate(name):
     p = hardware.PROFILES[name]
-    Ad, Bd, _, K = design(np.array(p["inertia"]), dt=p["dt"], mass=p["mass"])
+    Ad, Bd, _, K = design(np.array(p["inertia"]), dt=p["dt"], mass=p["mass"], tau=p["motor_tau"])
     assert np.abs(np.linalg.eigvals(Ad - Bd @ K)).max() < 1

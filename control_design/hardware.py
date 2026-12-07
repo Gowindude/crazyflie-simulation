@@ -20,7 +20,7 @@ PROFILES = {
     "ideal": {
         "mass": 0.0282, "arm": 0.031, "inertia": FORSTER_INERTIA,
         "k_f": 4e-05, "k_m": 2.4e-06, "w_max": 600, "thrust_cap": None,
-        "dt": 0.008, "world": "crazyflie_world_ideal.wbt", "proto": "CrazyflieIdeal.proto",
+        "motor_tau": 0.0, "dt": 0.008, "world": "crazyflie_world_ideal.wbt", "proto": "CrazyflieIdeal.proto",
     },
     "cf21_lighthouse": {
         "mass": 0.0317,                 # 29 g + 2.7 g Lighthouse deck (DH2)
@@ -30,6 +30,7 @@ PROFILES = {
         "k_m": 1.4847e-10,              # 0.00735 * k_f (firmware THRUST2TORQUE)
         "w_max": 2760,                  # rad/s, physical
         "thrust_cap": 0.12,             # N per motor, firmware THRUST_MAX under battery compensation (DH1)
+        "motor_tau": 0.070,             # s, first-order rotor lag (65 to 73 ms measured, arXiv 2404.07837)
         "dt": 0.002,                    # 500 Hz control (DH3)
         "world": "crazyflie_world.wbt", "proto": "Crazyflie.proto",
     },

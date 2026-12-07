@@ -13,11 +13,12 @@ from math import cos, sin, pi
 import os
 import sys
 sys.path.append('../../../../control_design')
-from design_lqr import K, DT, m, g
+from design_lqr import K, DT, m, g, NX, Ad, Bd, TAU, lag_rows
 from allocation import allocate
 from trajectories import reference, duration
 from mismatch import MismatchMonitor
 from gusts import parse, force_at
+from plant import MotorLag
 
 FLYING_ATTITUDE = 1
 timestep_count = 1
@@ -93,12 +94,20 @@ if __name__ == '__main__':
     monitor = MismatchMonitor()
     body = robot.getSelf()
 
+    # Plant side (not controller logic): rotor speeds lag their commands (profile motor_tau, step R)
+    motor_lag = MotorLag(TAU, DT)
+    # Controller side: with a 16-state model the lag states are not measured, so they are estimated by
+    # running the model's own lag rows forward from the commands. Starts at rest: zero thrust is -mg from trim.
+    if NX == 16:
+        A_lag, B_lag = lag_rows(Ad, Bd)
+    ua_hat = np.array([-m * g, 0.0, 0.0, 0.0]) if NX == 16 else np.zeros(4)
+
     log = open(LOG_PATH, "w") if LOG_PATH else None
     if log:
         log.write("t,x,y,z,x_ref,y_ref,z_ref,roll,pitch,yaw,yaw_ref,w_max,w_min,"
                   "eta2,den,x_norm,anchored,"
                   "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r,du_F,du_tx,du_ty,du_tz,"
-                  "gust_fx,gust_fy,gust_fz\n")
+                  "gust_fx,gust_fy,gust_fz,ua_F,ua_tx,ua_ty,ua_tz,w1,w2,w3,w4,wa1,wa2,wa3,wa4\n")
 
     # Main loop:
     while robot.step(timestep) != -1:
@@ -165,12 +174,17 @@ if __name__ == '__main__':
         ## range_front_value = range_front.getValue();
         ## cameraData = camera.getImage()
 
-        x = np.array([ex_err, ey_err, e_z, vx_err, vy_err, vz_error,
-                      roll - roll_ref, pitch - pitch_ref, yaw_err, p, q, r])
+        x12 = np.array([ex_err, ey_err, e_z, vx_err, vy_err, vz_error,
+                        roll - roll_ref, pitch - pitch_ref, yaw_err, p, q, r])
+        x = np.concatenate([x12, ua_hat]) if NX == 16 else x12
         du = -(K @ x)
         u = np.array([m*(g + a_ref[2]), 0, 0, 0]) + du
         eta2, den, x_norm, anchored = monitor.update(x, du)
+        ua_logged = ua_hat.copy()
+        if NX == 16:
+            ua_hat = A_lag @ ua_hat + B_lag @ du
         w, F_i = allocate(*u)
+        w_act = motor_lag.step(w)
         F_real = m * ((vz_error - past_vz_error)/dt + g)
 
         # debugging block, printing logs at specific timesteps
@@ -184,10 +198,10 @@ if __name__ == '__main__':
         # if max(w) > 90:
         #     print(f"timestep: {timestep_count} x: {x}, u: {u}, w: {w}, F_i: {F_i}")
         
-        m1_motor.setVelocity(-w[0])
-        m2_motor.setVelocity(w[1])
-        m3_motor.setVelocity(-w[2])
-        m4_motor.setVelocity(w[3])
+        m1_motor.setVelocity(-w_act[0])
+        m2_motor.setVelocity(w_act[1])
+        m3_motor.setVelocity(-w_act[2])
+        m4_motor.setVelocity(w_act[3])
 
         # world-frame gust, applied over the next step only, so it is re-added every step it is active
         gust = force_at(GUST, t)
@@ -204,7 +218,7 @@ if __name__ == '__main__':
         if log:
             values = [t, x_global - x_des, y_global - y_des, z_global - z_des, *p_ref,
                       roll, pitch, yaw - yaw_des, yaw_ref, max(w), min(w),
-                      eta2, den, x_norm, anchored, *x, *du, *gust]
+                      eta2, den, x_norm, anchored, *x12, *du, *gust, *ua_logged, *w, *w_act]
             log.write(",".join(f"{v:.6f}" for v in values) + "\n")
             if t >= duration(TEST, SPEED):
                 log.close()
