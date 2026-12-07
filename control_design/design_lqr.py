@@ -1,19 +1,20 @@
 import os
 import numpy as np
+from hardware import PROFILE
 from scipy.linalg import solve_continuous_are
 from scipy.linalg import expm
 from scipy.linalg import solve_discrete_are
 
 g = 9.81
 
-# Body + 4 props, from model.sdf / crazyflie_body.xacro (they agree).
-m = 0.0282
+# Mass, control period and inertia come from the hardware profile (CF_PROFILE, hardware.py)
+m = PROFILE["mass"]
 
-DT = 0.008
+DT = PROFILE["dt"]
 
-# Diagonal of the measured inertia tensor
+# Diagonal of the measured inertia tensor (Forster)
 # The real tensor also has small off-diagonal terms (Ixy, Ixz, Iyz), deliberately dropped here
-Ixx, Iyy, Izz = 16.5717e-6, 16.6556e-6, 29.2617e-6
+Ixx, Iyy, Izz = PROFILE["inertia"]
 
 TRUE_INERTIA = np.array([Ixx, Iyy, Izz])
 
@@ -25,10 +26,10 @@ A[3,7] = g; A[4,6] = -g
 A[6,9] = 1; A[7,10] = 1; A[8,11] = 1
 
 
-def input_matrix(inertia):
+def input_matrix(inertia, mass=m):
     """input: [F, taux, tauy, tauz]"""
     B = np.zeros((12, 4))
-    B[5,0] = 1/m
+    B[5,0] = 1/mass
     B[9,1] = 1/inertia[0]; B[10,2] = 1/inertia[1]; B[11,3] = 1/inertia[2]
     return B
 
@@ -55,19 +56,24 @@ TILT_TOL = float(os.environ.get("CF_TILT_TOL", 0.2))
 
 Q = np.diag([1/POS_TOL**2]*3 + [1/0.5**2]*3 +
             [1/TILT_TOL**2, 1/TILT_TOL**2, 1/0.5**2] + [1/1.0**2]*3)
-R = np.diag([1/(0.5*m*g)**2] + [1/0.0015**2]*3)
+def input_weight(mass):
+    return np.diag([1/(0.5*mass*g)**2] + [1/0.0015**2]*3)
+
+
+R = input_weight(m)
 
 # P = solve_continuous_are(A, B, Q, R)
 # K = np.linalg.inv(R) @ B.T @ P
 
 
-def design(inertia):
+def design(inertia, dt=DT, mass=m):
     """ZOH discretisation and discrete LQR for a model with this inertia. Returns Ad, Bd, P, K."""
-    M = np.block([[A, input_matrix(inertia)], [np.zeros((4,12)), np.zeros((4,4))]])
-    Md = expm(M * DT)
+    M = np.block([[A, input_matrix(inertia, mass)], [np.zeros((4,12)), np.zeros((4,4))]])
+    Md = expm(M * dt)
     Ad, Bd = Md[:12, :12], Md[:12, 12:]
-    P = solve_discrete_are(Ad, Bd, Q, R)
-    K = np.linalg.solve(R + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+    Rm = input_weight(mass)
+    P = solve_discrete_are(Ad, Bd, Q, Rm)
+    K = np.linalg.solve(Rm + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
     return Ad, Bd, P, K
 
 

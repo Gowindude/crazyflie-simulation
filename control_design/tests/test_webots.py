@@ -13,7 +13,11 @@ from design_lqr import Ad, Bd, Q, R
 from eta_floor import eta_metrics
 from run_tests import RUNS, load, run
 
-pytestmark = pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1")
+pytestmark = [
+    pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1"),
+    # these results are tied to the ideal sim (steps 1 to 4, DH7)
+    pytest.mark.skipif(os.environ.get("CF_PROFILE") != "ideal", reason="set CF_PROFILE=ideal"),
+]
 
 STATES = "ex,ey,ez,evx,evy,evz,eroll,epitch,eyaw,p,q,r".split(",")
 INPUTS = "du_F,du_tx,du_ty,du_tz".split(",")

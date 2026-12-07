@@ -3,6 +3,8 @@
 # license url: https://cyberbotics.com/webots_assets_license
 # documentation url: https://www.cyberbotics.com/doc/guide/crazyflie
 # The "Crazyflie" is a robot developed by "Bitcraze": https://bitcraze.io
+# Realistic profile (control_design/hardware.py "cf21_lighthouse"): CF 2.1 brushed + Lighthouse deck.
+# maxTorque is Webots' rotor acceleration limit; set high so the 70 ms motor lag (step R, RH2) dominates.
 
 PROTO Crazyflie [
   field SFVec3f    translation     0 0 1   # Is `Transform.translation`.
@@ -94,17 +96,17 @@ PROTO Crazyflie [
       }
       DEF M1 Propeller {
         shaftAxis 0 0 1
-        centerOfThrust 0.031 -0.031 0.008
-        thrustConstants -4e-05 0
-        torqueConstants 2.4e-06 0
+        centerOfThrust 0.0325 -0.0325 0.008
+        thrustConstants -2.02e-08 0
+        torqueConstants 1.4847e-10 0
         fastHelixThreshold 50
         device RotationalMotor {
           name "m1_motor"
-          maxVelocity 600
-          maxTorque 3000
+          maxVelocity 2760
+          maxTorque 100000
         }
         fastHelix Solid {
-          translation 0.031 -0.031 0.008
+          translation 0.0325 -0.0325 0.008
           children [
             DEF FASTHELIX Shape {
               appearance PBRAppearance {
@@ -124,7 +126,7 @@ PROTO Crazyflie [
           ]
         }
         slowHelix Solid {
-          translation 0.031 -0.031 0.008
+          translation 0.0325 -0.0325 0.008
           children [
             DEF PROP_SHAPE Shape {
               appearance DEF PLASTIC PBRAppearance {
@@ -142,23 +144,23 @@ PROTO Crazyflie [
       }
       DEF M2 Propeller {
         shaftAxis 0 0 1
-        centerOfThrust -0.031 -0.031 0.008
-        thrustConstants 4e-05 0
-        torqueConstants 2.4e-06 0
+        centerOfThrust -0.0325 -0.0325 0.008
+        thrustConstants 2.02e-08 0
+        torqueConstants 1.4847e-10 0
         fastHelixThreshold 50
         device RotationalMotor {
           name "m2_motor"
-          maxVelocity 600
-          maxTorque 3000
+          maxVelocity 2760
+          maxTorque 100000
         }
         fastHelix Solid {
-          translation -0.031 -0.031 0.008
+          translation -0.0325 -0.0325 0.008
           children [
             USE FASTHELIX
           ]
         }
         slowHelix Solid {
-          translation -0.031 -0.031 0.008
+          translation -0.0325 -0.0325 0.008
           children [
             USE PROP_SHAPE
           ]
@@ -166,23 +168,23 @@ PROTO Crazyflie [
       }
       DEF M3 Propeller {
         shaftAxis 0 0 1
-        centerOfThrust -0.031 0.031 0.008
-        thrustConstants -4e-05 0
-        torqueConstants 2.4e-06 0
+        centerOfThrust -0.0325 0.0325 0.008
+        thrustConstants -2.02e-08 0
+        torqueConstants 1.4847e-10 0
         fastHelixThreshold 50
         device RotationalMotor {
           name "m3_motor"
-          maxVelocity 600
-          maxTorque 3000
+          maxVelocity 2760
+          maxTorque 100000
         }
         fastHelix Solid {
-          translation -0.031 0.031 0.008
+          translation -0.0325 0.0325 0.008
           children [
             USE FASTHELIX
           ]
         }
         slowHelix Solid {
-          translation -0.031 0.031 0.008
+          translation -0.0325 0.0325 0.008
           children [
             USE PROP_SHAPE
           ]
@@ -190,23 +192,23 @@ PROTO Crazyflie [
       }
       DEF M4 Propeller {
         shaftAxis 0 0 1
-        centerOfThrust 0.031 0.031 0.008
-        thrustConstants 4e-05 0
-        torqueConstants 2.4e-06 0
+        centerOfThrust 0.0325 0.0325 0.008
+        thrustConstants 2.02e-08 0
+        torqueConstants 1.4847e-10 0
         fastHelixThreshold 50
         device RotationalMotor {
           name "m4_motor"
-          maxVelocity 600
-          maxTorque 3000
+          maxVelocity 2760
+          maxTorque 100000
         }
         fastHelix Solid {
-          translation 0.031 0.031 0.008
+          translation 0.0325 0.0325 0.008
           children [
             USE FASTHELIX
           ]
         }
         slowHelix DEF PROP Solid {
-          translation 0.031 0.031 0.007
+          translation 0.0325 0.0325 0.007
           children [
             USE PROP_SHAPE
           ]
@@ -219,7 +221,7 @@ PROTO Crazyflie [
     }
     physics Physics {
       density -1
-      mass 0.0282
+      mass 0.0317
       centerOfMass [ 0 0 0 ]
       inertiaMatrix [
         1.65717e-05 1.66556e-05 2.92617e-05

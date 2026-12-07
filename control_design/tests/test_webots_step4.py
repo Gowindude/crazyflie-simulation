@@ -16,7 +16,11 @@ from design_lqr import design, TRUE_INERTIA, R
 from switching import cost, definition2_ratio, switch_delay, switch_index, xi_crit_series
 import step4_sweep as sw
 
-pytestmark = pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1")
+pytestmark = [
+    pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1"),
+    # these results are tied to the ideal sim (steps 1 to 4, DH7)
+    pytest.mark.skipif(os.environ.get("CF_PROFILE") != "ideal", reason="set CF_PROFILE=ideal"),
+]
 
 MATCHED = (1.0, 1.0, 1.0)
 DETECTION = sw.detection_cases()

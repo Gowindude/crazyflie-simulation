@@ -5,9 +5,11 @@ import sys
 
 import numpy as np
 
+import hardware
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-WORLD = os.path.join(ROOT, "simulator_files", "webots", "worlds", "crazyflie_world.wbt")
+WORLDS = os.path.join(ROOT, "simulator_files", "webots", "worlds")
 WEBOTS = r"C:\Program Files\Webots\msys64\mingw64\bin\webots.exe"
 RUNS = os.path.join(ROOT, "claude", "runs")
 TIMEOUT = 120
@@ -24,7 +26,8 @@ def run(test, speed=1.0, label="base"):
         os.remove(path)
 
     env = dict(os.environ, CF_TEST=test, CF_SPEED=str(speed), CF_LOG=path)
-    subprocess.run([WEBOTS, "--batch", "--mode=fast", "--no-rendering", "--minimize", "--port=1240", WORLD],
+    world = os.path.join(WORLDS, hardware.get(env.get("CF_PROFILE", hardware.DEFAULT))["world"])
+    subprocess.run([WEBOTS, "--batch", "--mode=fast", "--no-rendering", "--minimize", "--port=1240", world],
                    env=env, timeout=TIMEOUT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return path
 

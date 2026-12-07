@@ -11,7 +11,11 @@ from design_lqr import m
 from eta_floor import eta_metrics
 from run_tests import load, run
 
-pytestmark = pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1")
+pytestmark = [
+    pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1"),
+    # these results are tied to the ideal sim (steps 1 to 4, DH7)
+    pytest.mark.skipif(os.environ.get("CF_PROFILE") != "ideal", reason="set CF_PROFILE=ideal"),
+]
 
 RELEASE_WITHIN = 2.0
 

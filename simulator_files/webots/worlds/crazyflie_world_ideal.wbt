@@ -1,0 +1,28 @@
+#VRML_SIM R2025a utf8
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2023a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2023a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2023a/projects/objects/floors/protos/Floor.proto"
+EXTERNPROTO "../protos/CrazyflieIdeal.proto"
+
+WorldInfo {
+  basicTimeStep 8
+  FPS 30
+}
+Viewpoint {
+  orientation -0.08376112388692053 0.9361853366687375 0.3413811499360245 0.778884077768859
+  position -0.5 -0.5 1.5
+  follow "Crazyflie"
+  followType "Pan and Tilt Shot"
+}
+TexturedBackground {
+}
+TexturedBackgroundLight {
+}
+Floor {
+}
+CrazyflieIdeal {
+  rotation 6.944247097331094e-17 3.696775366286681e-15 -1 0.0018729445737985146
+  controller "crazyflie_controller_lqr_py"
+  supervisor TRUE
+}

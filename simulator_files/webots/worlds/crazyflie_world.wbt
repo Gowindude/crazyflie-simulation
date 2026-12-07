@@ -6,7 +6,7 @@ EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2023a/project
 EXTERNPROTO "../protos/Crazyflie.proto"
 
 WorldInfo {
-  basicTimeStep 8
+  basicTimeStep 2
   FPS 30
 }
 Viewpoint {
