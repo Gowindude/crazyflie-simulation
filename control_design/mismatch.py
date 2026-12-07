@@ -27,8 +27,10 @@ X_MIN = float(os.environ.get("CF_XMIN", 1.0))
 
 
 class MismatchMonitor:
-    def __init__(self, x_min=X_MIN):
+    def __init__(self, x_min=X_MIN, Ad=Ad, Bd=Bd):
+        """Ad, Bd: the model x_m is propagated with. Defaults to the controller's model (design_lqr)."""
         self.x_min = x_min
+        self.Ad, self.Bd = Ad, Bd
         self.x_m = None
 
     def update(self, x, du):
@@ -47,7 +49,7 @@ class MismatchMonitor:
             eta = x - self.x_m
             eta[8] = (eta[8] + pi) % (2 * pi) - pi  # yaw error is wrapped, x_m is not
             eta2 = float(np.sum((QH * eta) ** 2))
-            self.x_m = Ad @ self.x_m + Bd @ du
+            self.x_m = self.Ad @ self.x_m + self.Bd @ du
 
         den = x_norm ** 2 + float(np.sum((RH * du) ** 2))
         return eta2, den, x_norm, anchored
