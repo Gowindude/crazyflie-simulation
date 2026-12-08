@@ -14,6 +14,8 @@ WORLDS = os.path.join(ROOT, "simulator_files", "webots", "worlds")
 WEBOTS = r"C:\Program Files\Webots\msys64\mingw64\bin\webots.exe"
 RUNS = os.path.join(ROOT, "claude", "runs")
 TIMEOUT = 120
+# CF_REUSE_LOGS=1: return an existing log for the same label instead of flying again (re-scoring a sweep)
+REUSE = os.environ.get("CF_REUSE_LOGS") == "1"
 
 STEPS = ["step_x", "step_y", "step_z", "step_yaw"]
 FIG8_SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
@@ -25,6 +27,8 @@ def run(test, speed=1.0, label="base", env=None, port=1240):
     os.makedirs(RUNS, exist_ok=True)
     path = os.path.join(RUNS, f"{label}_{test}_{speed}.csv")
     if os.path.exists(path):
+        if REUSE:
+            return path
         os.remove(path)
 
     full = dict(os.environ)

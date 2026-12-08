@@ -37,6 +37,35 @@ def eta_metrics(d, x_min=X_MIN):
     }
 
 
+RR_STEP_SIZES = [0.05, 0.1, 0.2]   # step RR (RR2.1): 0.5 m saturates the realistic drone
+CLEAN = {"CF_STEP_SIZE": None, "CF_YAW_STEP": None, "CF_GUST": None, "CF_MISMATCH": None, "CF_SEED": None}
+
+
+def floor_jobs(prefix):
+    """{name: job} for the step RR floor sweep (RR2.1), all on the matched plant at seed 0."""
+    jobs = {}
+    for size in RR_STEP_SIZES:
+        for test in ["step_x", "step_y", "step_z"]:
+            jobs[f"{test} {size} m"] = {"test": test, "label": f"{prefix}{size}", "env": dict(CLEAN, CF_STEP_SIZE=str(size))}
+    for size in YAW_SIZES:
+        jobs[f"step_yaw {size} rad"] = {"test": "step_yaw", "label": f"{prefix}{size}", "env": dict(CLEAN, CF_YAW_STEP=str(size))}
+    jobs["waypoints"] = {"test": "waypoints", "label": prefix, "env": dict(CLEAN)}
+    for speed in FIG8_SPEEDS:
+        jobs[f"fig8 {speed} m/s"] = {"test": "fig8", "speed": speed, "label": prefix, "env": dict(CLEAN)}
+    return jobs
+
+
+def seed_jobs(prefix, seeds=range(5)):
+    """RR2.3: the 0.1 m x step and the 0.5 rad yaw step at several noise seeds."""
+    jobs = {}
+    for seed in seeds:
+        jobs[f"step_x 0.1 m seed {seed}"] = {"test": "step_x", "label": f"{prefix}s{seed}",
+                                            "env": dict(CLEAN, CF_STEP_SIZE="0.1", CF_SEED=str(seed))}
+        jobs[f"step_yaw 0.5 rad seed {seed}"] = {"test": "step_yaw", "label": f"{prefix}s{seed}",
+                                                "env": dict(CLEAN, CF_YAW_STEP="0.5", CF_SEED=str(seed))}
+    return jobs
+
+
 def show(name, m):
     print(f"{name:22s} anchored {m['anchored_s']:5.2f}s  max|x| {m['max_x_norm']:6.2f}  "
           f"max eta2 {m['max_eta2']:9.3g}  min xi_crit {m['min_xi_crit']:7.3g} "
