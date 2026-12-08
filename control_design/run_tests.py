@@ -37,10 +37,16 @@ def run(test, speed=1.0, label="base", env=None, port=1240):
             full.pop(k, None)
         else:
             full[k] = str(v)
-    full.update(CF_TEST=test, CF_SPEED=str(speed), CF_LOG=path)
+    # fly into a .part file and rename only once Webots exits, so a killed or timed-out run never leaves a
+    # partial log that CF_REUSE_LOGS would later take as finished
+    part = path + ".part"
+    if os.path.exists(part):
+        os.remove(part)
+    full.update(CF_TEST=test, CF_SPEED=str(speed), CF_LOG=part)
     world = os.path.join(WORLDS, hardware.get(full.get("CF_PROFILE", hardware.DEFAULT))["world"])
     subprocess.run([WEBOTS, "--batch", "--mode=fast", "--no-rendering", "--minimize", f"--port={port}", world],
                    env=full, timeout=TIMEOUT + 30 * duration(test, speed), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.replace(part, path)
     return path
 
 

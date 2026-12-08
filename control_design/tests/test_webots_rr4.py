@@ -28,7 +28,12 @@ LEVELS = sw.levels()
 DETECTION = sw.detection_cases()
 SWEEP_TYPES = ["rollpitch", "roll", "yaw", "rollpitch_inv"]
 J_TOL = 1.02
-YAW_SAT_ALLOWED = 3   # matched 0.5 rad yaw step saturates 3 steps on this drone (RR2, Taran 2026-12-07)
+YAW_SAT_BURST = 0.010  # s: a 0.5 rad yaw step saturates 3 to 4 steps right at the step (0 to 6 ms); allowed
+#                        because yaw never sets xi (its min xi_crit is 9 to 16 vs about 2.4 on x/y). Taran 2026-12-08
+# Mismatch types whose R4.1b / R4.3 delay criteria are reported, not asserted (Taran 2026-12-08, claude/c2_checks/):
+# model overestimates inertia -> eta is bounded by the true motion, so the switch does not speed up with k (a C2
+# finding that reproduces on the paper's own MSD), and the 0.05 m steps sit too close to x_min = 1.0 to switch.
+REPORTED_ONLY = {"rollpitch_inv"}
 
 
 def needed_runs():
@@ -70,7 +75,14 @@ def test_R4_0c_controller_uses_the_mismatched_model(xi):
     assert np.any(np.abs(du - (-x @ K_t.T)) > 10 * tol)
 
 
-def test_R4_0f_saturation_report(xi):
+def saturated_times(d):
+    """Times (s) of the steps where any rotor command hit zero or the limit."""
+    lim = hardware.w_limit(P)
+    return d["t"][(d["w_min"] <= 0) | (d["w_max"] >= lim - 1e-5)]
+
+
+def test_R4_0f_saturation(xi):
+    """Saturation must not touch xi or x/y detection; yaw steps may saturate only in a burst at the step."""
     print("\n  saturated steps per detection run (only nonzero shown)")
     for type_ in SWEEP_TYPES:
         for c in DETECTION:
@@ -79,11 +91,21 @@ def test_R4_0f_saturation_report(xi):
                     n = sw.saturated_steps(run(c, sw.TYPES[type_](k)))
                     if n:
                         print(f"    {type_:14s} {c['name']:10s} k={k:5}: {n}")
+                    if c["axis"] != "yaw":
+                        assert n == 0, (type_, c["name"], k)
     for c, _, s in [r for r in needed_runs() if r[1] == MATCHED and r[0]["axis"]]:
-        n = sw.saturated_steps(run(c, MATCHED, s))
-        if n:
-            print(f"    matched {c['name']} seed {s}: {n}")
-        assert n <= (YAW_SAT_ALLOWED if c["axis"] == "yaw" else 0), (c["name"], s)
+        ts = saturated_times(run(c, MATCHED, s)) - c["start"]
+        if len(ts):
+            print(f"    matched {c['name']} seed {s}: {len(ts)} at {np.round(1000 * ts, 1)} ms after the step")
+        if c["axis"] == "yaw":
+            assert np.all((ts >= 0) & (ts < YAW_SAT_BURST)), (c["name"], s)
+        else:
+            assert len(ts) == 0, (c["name"], s)
+    # the run that sets xi is unsaturated
+    cal = [(c, s) for c in sw.calibration_cases() for s in sw.CAL_SEEDS]
+    c, s = min(cal, key=lambda r: xi_crit_series(run(r[0], MATCHED, r[1])).min())
+    print(f"    xi is set by {c['name']} seed {s}")
+    assert sw.saturated_steps(run(c, MATCHED, s)) == 0
 
 
 # ---------- R4.2 / RR4.2: one xi from healthy flights, several seeds ----------
@@ -149,6 +171,9 @@ def test_R4_1b_separation_level_exists(xi, type_):
     print_table(f"{type_} switch delay (s), relevant steps", table)
     k_star = separation_level(table)
     print(f"  k* = {k_star}")
+    if type_ in REPORTED_ONLY:
+        print(f"  reported only: the 0.05 m steps start at |x|_Q 1.67, just above x_min, see REPORTED_ONLY")
+        return
     assert k_star is not None, f"FINDING: no level up to {LEVELS[-1]} separates {type_} mismatch at this xi"
 
 
@@ -176,6 +201,9 @@ def test_R4_3ab_switch_is_monotone_in_mismatch(xi, type_):
         first = switched.index(True) if True in switched else len(switched)
         assert all(switched[first:]), f"{name}: switched then stopped switching as k grew ({seen})"
         delays = [v for _, v in seen if v is not None]
+        if type_ in REPORTED_ONLY:
+            print(f"\n  {type_} {name} delays (reported only, C2 finding): {np.round(delays, 3)}")
+            continue
         assert all(b <= a + sw.DT * (1 + 1e-9) for a, b in zip(delays, delays[1:])), f"{name}: delay grew ({seen})"
 
 
