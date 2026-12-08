@@ -6,9 +6,11 @@ through the Supervisor's addForce. Empty or unset means no gust.
 """
 import numpy as np
 
-# Chosen from the sizing sweep (gust_sweep.py) so peak ||x||_Q at hover is inside 2 to 4 (R3.3)
-DEFAULT_FORCE = (0.15, 0.0, 0.0)
-DEFAULT_DURATION = 0.05
+from hardware import PROFILE
+
+# Per profile, chosen from a sizing sweep so peak ||x||_Q at hover is inside 2 to 4 with no saturation
+# (R3.3 ideal, RR3.1 realistic)
+DEFAULT_FORCE, DEFAULT_DURATION = PROFILE["gust"]
 
 
 def parse(spec):

@@ -105,3 +105,57 @@ def test_RR0_3_definition2_ratio_with_16_state_gain(seed):
     # the lag columns matter: dropping them changes the answer
     r12 = sw.definition2_ratio(np.hstack([x[:, :12], np.zeros((50, 4))]), du, eta2, K, W)
     assert not np.allclose(r, r12)
+
+
+# ---------- RR3.1: default gust per profile ----------
+
+def test_RR3_1_default_gust_per_profile():
+    """Ideal keeps the step 3 gust; realistic uses the re-sized one (3 x 3 grid at T/W 1.54, peak |x|_Q 3.04)."""
+    assert hardware.PROFILES["ideal"]["gust"] == ((0.15, 0.0, 0.0), 0.05)
+    assert hardware.PROFILES["cf21_lighthouse"]["gust"] == ((0.15, 0.0, 0.0), 0.1)
+    import gusts
+    force, dur = hardware.PROFILE["gust"]
+    assert gusts.DEFAULT_FORCE == force and gusts.DEFAULT_DURATION == dur
+
+
+# ---------- RR4.3: wrong-model 16-state LQR is stable ----------
+
+RR_LEVELS = [1.25, 1.5, 2.0, 3.0, 5.0, 7.0]   # x10 unstable with the lag (rho 1.0005), see RR4.3
+RR_TYPES = {"rollpitch": lambda k: (k, k, 1.0), "roll": lambda k: (k, 1.0, 1.0),
+            "yaw": lambda k: (1.0, 1.0, k), "rollpitch_inv": lambda k: (1 / k, 1 / k, 1.0)}
+
+
+@pytest.mark.parametrize("type_", RR_TYPES)
+@pytest.mark.parametrize("k", RR_LEVELS)
+def test_RR4_3_wrong_model_16_state_lqr_is_stable(type_, k):
+    from design_lqr import design
+    inertia = np.array(P["inertia"])
+    Ad_t, Bd_t, _, _ = design(inertia, dt=P["dt"], mass=P["mass"], tau=P["motor_tau"])
+    _, _, _, K_m = design(inertia / np.array(RR_TYPES[type_](k)), dt=P["dt"], mass=P["mass"], tau=P["motor_tau"])
+    assert K_m.shape == (4, 16)
+    assert np.abs(np.linalg.eigvals(Ad_t - Bd_t @ K_m)).max() < 1
+
+
+def test_RR4_sweep_constants():
+    """Trimmed sweep (DR6) and seeds (DR3) as approved."""
+    import step4_sweep as sw
+    assert sw.levels("cf21_lighthouse") == [1.0] + RR_LEVELS
+    assert sw.levels("ideal") == [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 5.0, 7.0, 10.0]
+    assert list(sw.CAL_SEEDS) == [0, 1, 2] and list(sw.HELDOUT_NOISE_SEEDS) == [10, 11, 12]
+    assert sw.xi_file("ideal").endswith("step4_xi.json") and sw.xi_file("cf21_lighthouse").endswith("stepRR_xi.json")
+    assert sw.prefix("ideal") == "step4_" and sw.prefix("cf21_lighthouse") == "rr4_"
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_RR4_4_true_lag_state_from_rotor_speeds(seed):
+    """Option 2 u* needs the true lag state: actual [F, tau] from the lagged rotor speeds, minus trim."""
+    import step4_sweep as sw
+    rng = np.random.default_rng(seed)
+    w = hardware.hover_speed(P) + rng.uniform(-200, 200, (20, 4))
+    d = {f"wa{i + 1}": w[:, i] for i in range(4)}
+    ua = sw.true_lag_states(d, P)
+    M = hardware.mixer(P)
+    expect = (P["k_f"] * w ** 2) @ M.T - np.array([P["mass"] * hardware.G, 0, 0, 0])
+    assert np.allclose(ua, expect, rtol=1e-12, atol=1e-15)
+    d0 = {f"wa{i + 1}": np.full(3, hardware.hover_speed(P)) for i in range(4)}
+    assert np.allclose(sw.true_lag_states(d0, P), 0, atol=1e-12)

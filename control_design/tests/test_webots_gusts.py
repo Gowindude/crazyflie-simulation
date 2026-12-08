@@ -13,9 +13,8 @@ from run_tests import load, run
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("CF_WEBOTS_TESTS"), reason="set CF_WEBOTS_TESTS=1"),
-    # these results are tied to the ideal sim (steps 1 to 4, DH7)
-    pytest.mark.skipif(os.environ.get("CF_PROFILE") != "ideal", reason="set CF_PROFILE=ideal"),
 ]
+# Runs on either profile with that profile's default gust (step 3 on ideal, step RR part 3 on realistic)
 
 RELEASE_WITHIN = 2.0
 

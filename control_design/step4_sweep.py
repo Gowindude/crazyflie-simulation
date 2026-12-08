@@ -22,11 +22,30 @@ import hardware
 from design_lqr import DT
 from gusts import DEFAULT_FORCE, DEFAULT_DURATION
 from mismatch import X_MIN
-from run_tests import RUNS, load, run
+from run_tests import RUNS, load, run, run_many
 from switching import DU_COLS, STATE_COLS, calibrate_xi, switch_delay
 from trajectories import STEP_TIME
 
-LEVELS = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 5.0, 7.0, 10.0]
+FULL_LEVELS = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 5.0, 7.0, 10.0]
+RR_LEVELS = [1.0, 1.25, 1.5, 2.0, 3.0, 5.0, 7.0]   # step RR, DR6; x10 is unstable with the 70 ms lag (rho 1.0005, RR4.3)
+CAL_SEEDS = range(3)                # step RR, DR3: xi = min over these noise seeds of set C
+HELDOUT_NOISE_SEEDS = range(10, 13)  # held-out noise for set H
+
+
+def levels(profile=hardware.PROFILE_NAME):
+    return FULL_LEVELS if profile == "ideal" else RR_LEVELS
+
+
+def xi_file(profile=hardware.PROFILE_NAME):
+    return os.path.join(RUNS, "step4_xi.json" if profile == "ideal" else "stepRR_xi.json")
+
+
+def prefix(profile=hardware.PROFILE_NAME):
+    """Log label prefix, so realistic runs never overwrite the ideal step 4 logs."""
+    return "step4_" if profile == "ideal" else "rr4_"
+
+
+LEVELS = levels()
 TYPES = {
     "rollpitch": lambda k: (k, k, 1.0),
     "roll": lambda k: (k, 1.0, 1.0),
@@ -34,7 +53,7 @@ TYPES = {
     "rollpitch_inv": lambda k: (1 / k, 1 / k, 1.0),  # model overestimates inertia
 }
 MARGIN = 2.0
-XI_FILE = os.path.join(RUNS, "step4_xi.json")
+XI_FILE = xi_file()
 HELDOUT_SEEDS = range(100, 110)  # R3.6 used 0 to 4
 STRESS_FORCE = 0.05              # N, 18% of weight; peak |x|_Q 2.3 / 3.3 at 0.25 / 0.5 s (step 3 sweep)
 
@@ -101,53 +120,73 @@ def relevant(case, type_):
 _memo = {}
 
 
-def run_case(c, mismatch):
-    """Fly one case with the model wrong by `mismatch` (kx, ky, kz). Memoised per process."""
+def _job(c, mismatch, seed=None):
+    """(memo key, run_many job) for one case. seed None leaves CF_SEED unset (ideal step 4 labels)."""
     k = tuple(float(v) for v in mismatch)
-    key = (c["name"], c["test"], tuple(sorted(c["env"].items())), k)
+    key = (c["name"], c["test"], tuple(sorted(c["env"].items())), k, seed)
+    env = dict(c["env"], CF_MISMATCH=None if k == (1.0, 1.0, 1.0) else ",".join(map(str, k)),
+               CF_SEED=None if seed is None else str(seed))
+    for n in ("CF_GUST", "CF_STEP_SIZE", "CF_YAW_STEP"):
+        env.setdefault(n, None)
+    label = prefix() + c["name"] + "_k" + "_".join(f"{v:g}" for v in k) + ("" if seed is None else f"_s{seed}")
+    return key, {"test": c["test"], "label": label, "env": env}
+
+
+def run_case(c, mismatch, seed=None):
+    """Fly one case with the model wrong by `mismatch` (kx, ky, kz). Memoised per process."""
+    key, job = _job(c, mismatch, seed)
     if key not in _memo:
-        env = dict(c["env"], CF_MISMATCH=None if k == (1.0, 1.0, 1.0) else ",".join(map(str, k)))
-        for n in ("CF_GUST", "CF_STEP_SIZE", "CF_YAW_STEP"):
-            env.setdefault(n, None)
-        saved = {n: os.environ.get(n) for n in env}
-        try:
-            for n, v in env.items():
-                if v is None:
-                    os.environ.pop(n, None)
-                else:
-                    os.environ[n] = v
-            label = "step4_" + c["name"] + "_k" + "_".join(f"{v:g}" for v in k)
-            _memo[key] = load(run(c["test"], label=label))
-        finally:
-            for n, v in saved.items():
-                if v is None:
-                    os.environ.pop(n, None)
-                else:
-                    os.environ[n] = v
+        _memo[key] = load(run(job["test"], label=job["label"], env=job["env"]))
     return _memo[key]
+
+
+def prefetch(runs):
+    """Fly every (case, mismatch, seed) not yet memoised on the run_tests pool (CF_WORKERS instances)."""
+    todo = {}
+    for c, mismatch, seed in runs:
+        key, job = _job(c, mismatch, seed)
+        if key not in _memo:
+            todo[key] = job
+    for key, path in zip(todo, run_many(list(todo.values()))):
+        _memo[key] = load(path)
+
+
+def true_lag_states(d, p=hardware.PROFILE):
+    """Actual [F, taux, tauy, tauz] deviation from trim, from the logged lagged rotor speeds (wa1..wa4)."""
+    W = np.stack([d[f"wa{i}"] for i in range(1, 5)], 1)
+    return (p["k_f"] * W ** 2) @ hardware.mixer(p).T - np.array([p["mass"] * hardware.G, 0, 0, 0])
+
+
+def true_states(d):
+    """The 16-state x from the true state (t-prefixed columns) and the true lag states, for the
+    estimator-included Definition 2 ratio (RR4.4)."""
+    x12 = np.stack([d["t" + c] for c in STATE_COLS], 1)
+    return np.hstack([x12, true_lag_states(d)])
 
 
 def saturated_steps(d):
     return hardware.saturated_steps(d)
 
 
-def calibrate(write=True):
-    """xi from set C on the matched plant (D3, deviation #13)."""
+def calibrate(write=True, seeds=None):
+    """xi from set C on the matched plant (D3, deviation #13); with seeds, the minimum over those noise seeds (DR3)."""
     cases = calibration_cases()
-    logs = [run_case(c, (1.0, 1.0, 1.0)) for c in cases]
+    logs = [run_case(c, (1.0, 1.0, 1.0), s) for c in cases for s in (seeds if seeds is not None else [None])]
     info = {"xi": calibrate_xi(logs, MARGIN), "margin": MARGIN, "x_min": X_MIN,
-            "rule": "min xi_crit over set C on the matched plant, divided by margin",
-            "runs": [c["name"] for c in cases], "mismatch": [1.0, 1.0, 1.0]}
+            "rule": "min xi_crit over set C on the matched plant" + (" and the listed noise seeds" if seeds is not None else "")
+                    + ", divided by margin",
+            "runs": [c["name"] for c in cases], "mismatch": [1.0, 1.0, 1.0],
+            "seeds": None if seeds is None else list(seeds), "profile": hardware.PROFILE_NAME}
     info["floor"] = info["xi"] * MARGIN
     if write:
         os.makedirs(RUNS, exist_ok=True)
-        with open(XI_FILE, "w") as f:
+        with open(xi_file(), "w") as f:
             json.dump(info, f, indent=2)
     return info
 
 
 def load_xi():
-    with open(XI_FILE) as f:
+    with open(xi_file()) as f:
         return json.load(f)
 
 

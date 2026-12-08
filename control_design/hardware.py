@@ -22,6 +22,8 @@ PROFILES = {
         "k_f": 4e-05, "k_m": 2.4e-06, "w_max": 600, "thrust_cap": None,
         "motor_tau": 0.0, "dt": 0.008, "sensing": None,
         "world": "crazyflie_world_ideal.wbt", "proto": "CrazyflieIdeal.proto",
+        # default gust (force N, duration s): peak |x|_Q 2.14 at hover (step 3, R3.3)
+        "gust": ((0.15, 0.0, 0.0), 0.05),
     },
     "cf21_lighthouse": {
         "mass": 0.0317,                 # 29 g + 2.7 g Lighthouse deck (DH2)
@@ -46,6 +48,8 @@ PROFILES = {
             "att_crossover": 1.0,       # Hz, complementary filter crossover, assumed (low confidence)
         },
         "world": "crazyflie_world.wbt", "proto": "Crazyflie.proto",
+        # default gust re-sized at T/W 1.54 (step RR, RR3.1): peak |x|_Q 3.04 at hover, no saturation
+        "gust": ((0.15, 0.0, 0.0), 0.1),
     },
 }
 DEFAULT = "cf21_lighthouse"
