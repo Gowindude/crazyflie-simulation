@@ -4,7 +4,8 @@
 # documentation url: https://www.cyberbotics.com/doc/guide/crazyflie
 # The "Crazyflie" is a robot developed by "Bitcraze": https://bitcraze.io
 # Realistic profile (control_design/hardware.py "cf21_lighthouse"): CF 2.1 brushed + Lighthouse deck.
-# maxTorque is Webots' rotor acceleration limit; set high so the 70 ms motor lag (step R, RH2) dominates.
+# maxTorque is Webots' rotor acceleration limit; set high so the 70 ms motor lag (step R, RH2) dominates and the
+# rotors reach hover speed within one 2 ms step at start (step RR, RR0.1).
 
 PROTO Crazyflie [
   field SFVec3f    translation     0 0 1   # Is `Transform.translation`.
@@ -105,7 +106,7 @@ PROTO Crazyflie [
         device RotationalMotor {
           name "m1_motor"
           maxVelocity 2760
-          maxTorque 100000
+          maxTorque 1000000
         }
         fastHelix Solid {
           translation 0.0325 -0.0325 0.008
@@ -153,7 +154,7 @@ PROTO Crazyflie [
         device RotationalMotor {
           name "m2_motor"
           maxVelocity 2760
-          maxTorque 100000
+          maxTorque 1000000
         }
         fastHelix Solid {
           translation -0.0325 -0.0325 0.008
@@ -177,7 +178,7 @@ PROTO Crazyflie [
         device RotationalMotor {
           name "m3_motor"
           maxVelocity 2760
-          maxTorque 100000
+          maxTorque 1000000
         }
         fastHelix Solid {
           translation -0.0325 0.0325 0.008
@@ -201,7 +202,7 @@ PROTO Crazyflie [
         device RotationalMotor {
           name "m4_motor"
           maxVelocity 2760
-          maxTorque 100000
+          maxTorque 1000000
         }
         fastHelix Solid {
           translation 0.0325 0.0325 0.008

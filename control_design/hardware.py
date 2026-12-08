@@ -91,6 +91,11 @@ def thrust_to_weight(p):
     return 4 * per_motor / (p["mass"] * G)
 
 
+def hover_speed(p):
+    """Rotor speed at trim: each rotor carries a quarter of the weight."""
+    return (p["mass"] * G / (4 * p["k_f"])) ** 0.5
+
+
 def w_limit(p):
     """Highest rotor speed the allocation can command: the thrust cap if there is one, else w_max."""
     return (p["thrust_cap"] / p["k_f"]) ** 0.5 if p["thrust_cap"] else float(p["w_max"])

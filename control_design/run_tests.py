@@ -6,6 +6,7 @@ import sys
 import numpy as np
 
 import hardware
+from trajectories import duration
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -18,18 +19,49 @@ STEPS = ["step_x", "step_y", "step_z", "step_yaw"]
 FIG8_SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
 
 
-def run(test, speed=1.0, label="base"):
-    """Runs one test headless against the real world file, returns the log path."""
+def run(test, speed=1.0, label="base", env=None, port=1240):
+    """Runs one test headless against the real world file, returns the log path.
+    env: extra variables for this run on top of os.environ; a value of None removes that variable."""
     os.makedirs(RUNS, exist_ok=True)
     path = os.path.join(RUNS, f"{label}_{test}_{speed}.csv")
     if os.path.exists(path):
         os.remove(path)
 
-    env = dict(os.environ, CF_TEST=test, CF_SPEED=str(speed), CF_LOG=path)
-    world = os.path.join(WORLDS, hardware.get(env.get("CF_PROFILE", hardware.DEFAULT))["world"])
-    subprocess.run([WEBOTS, "--batch", "--mode=fast", "--no-rendering", "--minimize", "--port=1240", world],
-                   env=env, timeout=TIMEOUT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    full = dict(os.environ)
+    for k, v in (env or {}).items():
+        if v is None:
+            full.pop(k, None)
+        else:
+            full[k] = str(v)
+    full.update(CF_TEST=test, CF_SPEED=str(speed), CF_LOG=path)
+    world = os.path.join(WORLDS, hardware.get(full.get("CF_PROFILE", hardware.DEFAULT))["world"])
+    subprocess.run([WEBOTS, "--batch", "--mode=fast", "--no-rendering", "--minimize", f"--port={port}", world],
+                   env=full, timeout=TIMEOUT + 30 * duration(test, speed), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return path
+
+
+WORKERS = int(os.environ.get("CF_WORKERS", 3))
+
+
+def run_many(jobs, workers=WORKERS):
+    """Runs independent jobs ({"test", "label", optional "speed", "env"}) on a pool of headless Webots
+    instances, each on its own port. Returns the log paths in job order. Keep `workers` small when the
+    machine is shared: each instance is one Webots process plus one Python controller."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    ports = Queue()
+    for i in range(workers):
+        ports.put(1241 + i)
+
+    def one(j):
+        port = ports.get()
+        try:
+            return run(j["test"], j.get("speed", 1.0), j["label"], j.get("env"), port)
+        finally:
+            ports.put(port)
+
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(one, jobs))
 
 
 def load(path):

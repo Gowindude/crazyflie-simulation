@@ -10,9 +10,10 @@ import numpy as np
 
 
 class MotorLag:
-    def __init__(self, tau, dt, n=4):
+    def __init__(self, tau, dt, n=4, w0=0.0):
+        """w0: initial rotor speed (scalar or per rotor). 0 = rotors at rest."""
         self.a = exp(-dt / tau) if tau > 0 else 0.0
-        self.w = np.zeros(n)
+        self.w = np.zeros(n) + w0
 
     def step(self, w_cmd):
         if self.a == 0.0:

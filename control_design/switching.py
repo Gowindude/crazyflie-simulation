@@ -9,11 +9,12 @@ i.e. xi^2 eta2 > den (Eq. 40 in weighted norms, PAPER_DEVIATIONS #2). Equality d
 """
 import numpy as np
 
-from design_lqr import Q_STATE as Q, R, DT
+from design_lqr import NX, R, DT, Q_STATE, state_weight
 from mismatch import X_MIN
 
 STATE_COLS = ["ex", "ey", "ez", "evx", "evy", "evz", "eroll", "epitch", "eyaw", "p", "q", "r"]
 DU_COLS = ["du_F", "du_tx", "du_ty", "du_tz"]
+UA_COLS = ["ua_F", "ua_tx", "ua_ty", "ua_tz"]  # controller's lag-state estimate (16-state model)
 
 
 def guarded(d, x_min=X_MIN):
@@ -58,13 +59,17 @@ def calibrate_xi(logs, margin, x_min=X_MIN):
     return float(floor / margin)
 
 
-def states(d):
-    return np.stack([d[c] for c in STATE_COLS], 1), np.stack([d[c] for c in DU_COLS], 1)
+def states(d, nx=NX):
+    """Model state x (12 physical states, plus the 4 lag-state estimates for a 16-state model) and du."""
+    cols = STATE_COLS + (UA_COLS if nx == 16 else [])
+    return np.stack([d[c] for c in cols], 1), np.stack([d[c] for c in DU_COLS], 1)
 
 
-def cost(d, t0, window=3.0):
-    """J = sum(|x|_Q^2 + |du|_R^2) * DT over t0 <= t < t0 + window (R4.4). Ignores anchoring."""
-    x, du = states(d)
+def cost(d, t0, window=3.0, nx=NX):
+    """J = sum(|x|_Q^2 + |du|_R^2) * DT over t0 <= t < t0 + window (R4.4). Ignores anchoring.
+    Lag states have zero Q weight, so J is the same for 12 and 16 states."""
+    x, du = states(d, nx)
+    Q = Q_STATE if nx == 12 else state_weight(1.0)
     w = (d["t"] >= t0) & (d["t"] < t0 + window)
     return float(np.sum((np.einsum("ti,ij,tj->t", x, Q, x) + np.einsum("ti,ij,tj->t", du, R, du))[w]) * DT)
 

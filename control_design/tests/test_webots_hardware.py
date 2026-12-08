@@ -58,7 +58,7 @@ def flight(test, label, **env):
 def test_RH2_1_lag_layer_in_webots(hover):
     """The rotor speeds sent to Webots are the logged commands through the profile's lag."""
     from plant import MotorLag
-    lag = MotorLag(P["motor_tau"], P["dt"])
+    lag = MotorLag(P["motor_tau"], P["dt"], w0=hardware.hover_speed(P))  # plant starts at trim (RR0.1)
     W = np.stack([hover[f"w{i}"] for i in range(1, 5)], 1)
     WA = np.stack([hover[f"wa{i}"] for i in range(1, 5)], 1)
     recomputed = np.array([lag.step(w) for w in W])

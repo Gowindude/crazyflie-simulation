@@ -19,7 +19,7 @@ from trajectories import reference, duration
 from mismatch import MismatchMonitor
 from gusts import parse, force_at
 from plant import MotorLag
-from hardware import PROFILE
+from hardware import PROFILE, hover_speed
 from sensors import Sensors
 from estimator import Estimator
 
@@ -107,13 +107,14 @@ if __name__ == '__main__':
         sensors = Sensors(SENSING, DT, seed=SEED)
         estimator = Estimator(SENSING, DT)
 
-    # Plant side (not controller logic): rotor speeds lag their commands (profile motor_tau, step R)
-    motor_lag = MotorLag(TAU, DT)
+    # Plant side (not controller logic): rotor speeds lag their commands (profile motor_tau, step R).
+    # The drone starts at trim, rotors already at hover speed (step RR, DR1), like the ideal sim.
+    motor_lag = MotorLag(TAU, DT, w0=hover_speed(PROFILE))
     # Controller side: with a 16-state model the lag states are not measured, so they are estimated by
-    # running the model's own lag rows forward from the commands. Starts at rest: zero thrust is -mg from trim.
+    # running the model's own lag rows forward from the commands. Starts at trim, so the deviation is zero.
     if NX == 16:
         A_lag, B_lag = lag_rows(Ad, Bd)
-    ua_hat = np.array([-m * g, 0.0, 0.0, 0.0]) if NX == 16 else np.zeros(4)
+    ua_hat = np.zeros(4)
 
     log = open(LOG_PATH, "w") if LOG_PATH else None
     if log:
