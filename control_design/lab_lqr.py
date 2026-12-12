@@ -1,0 +1,91 @@
+"""Model-based controller for the lab setup (step L, L3): the paper's 6-state hover model with the stock
+attitude loop's response appended (DL6), discrete LQR at the outer rate (DL3).
+
+State, world-aligned (yaw is held by the firmware, DL8):
+    x = [x, y, z, vx, vy, vz]            tau_att = 0, the paper's 6-state model, u drives phi, theta directly
+    x = [x, y, z, vx, vy, vz, phi, theta] tau_att > 0, first-order attitude response phi' = (phi_c - phi)/tau
+Input u = [phi_c, theta_c, T - m g] (rad, rad, N), Webots ENU signs: vx' = g theta, vy' = -g phi, vz' = T/m.
+
+Taran derives A and B himself (L3.2); tests/test_lab.py pins the entries he checks against.
+"""
+import os
+
+import numpy as np
+from scipy.linalg import expm, solve_discrete_are
+
+G = 9.81
+POS_TOL = float(os.environ.get("CF_LAB_POS_TOL", 0.1))       # m
+VEL_TOL = float(os.environ.get("CF_LAB_VEL_TOL", 0.5))       # m/s
+ATT_TOL = float(os.environ.get("CF_LAB_ATT_TOL", 0.17))      # rad, state weight on phi, theta
+CMD_TOL = float(os.environ.get("CF_LAB_CMD_TOL", 0.17))      # rad, angle command (10 deg, the DL11 clamp)
+
+
+def continuous_model(mass, tau_att):
+    n = 8 if tau_att > 0 else 6
+    A = np.zeros((n, n))
+    B = np.zeros((n, 3))
+    A[0, 3] = A[1, 4] = A[2, 5] = 1.0
+    B[5, 2] = 1.0 / mass
+    if tau_att > 0:
+        A[3, 7], A[4, 6] = G, -G
+        A[6, 6] = A[7, 7] = -1.0 / tau_att
+        B[6, 0] = B[7, 1] = 1.0 / tau_att
+    else:
+        B[3, 1], B[4, 0] = G, -G
+    return A, B
+
+
+def zoh(A, B, dt):
+    n, m = B.shape
+    M = expm(np.block([[A, B], [np.zeros((m, n + m))]]) * dt)
+    return M[:n, :n], M[:n, n:]
+
+
+def weights(n, mass):
+    q = [1 / POS_TOL**2] * 3 + [1 / VEL_TOL**2] * 3 + ([1 / ATT_TOL**2] * 2 if n == 8 else [])
+    R = np.diag([1 / CMD_TOL**2, 1 / CMD_TOL**2, 1 / (0.5 * mass * G)**2])
+    return np.diag(q), R
+
+
+def design(profile, tau_att, dt=None, mass=None):
+    dt = profile["lab"]["outer_dt"] if dt is None else dt
+    mass = profile["mass"] if mass is None else mass
+    Ac, Bc = continuous_model(mass, tau_att)
+    Ad, Bd = zoh(Ac, Bc, dt)
+    Q, R = weights(Ac.shape[0], mass)
+    P = solve_discrete_are(Ad, Bd, Q, R)
+    K = np.linalg.solve(R + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+    return {"Ac": Ac, "Bc": Bc, "Ad": Ad, "Bd": Bd, "P": P, "K": K, "Q": Q, "R": R, "dt": dt,
+            "tau_att": tau_att, "mass": mass}
+
+
+def delayed_rho(m, profile, mult):
+    """Spectral radius of the closed loop u_k = -K x_k on the model with a loop delay of
+    mult * (radio delay + Vicon latency), exact for fractional delays (ZOH split at the delay)."""
+    lab = profile["lab"]
+    T, A, B, K = m["dt"], m["Ac"], m["Bc"], m["K"]
+    D = mult * (lab["radio_delay"] + lab["vicon_latency"])
+    nd, f = int(D // T), D - (D // T) * T
+    Ad, _ = zoh(A, B, T)
+    _, G0 = zoh(A, B, T - f)                       # input applied for the last T - f of the step
+    E, G1 = zoh(A, B, f)
+    G1 = zoh(A, B, T - f)[0] @ G1                  # input applied for the first f, then propagated
+    n, mi = B.shape
+    # augmented state [x_k, u_{k-1}, ..., u_{k-nd-1}]
+    L = nd + 1
+    N = n + L * mi
+    Acl = np.zeros((N, N))
+    Acl[:n, :n] = Ad
+    # x_{k+1} = Ad x_k + G0 u_{k-nd} + G1 u_{k-nd-1}
+    def ublock(j):                                 # u_{k-j}; j = 0 is the current command -K x_k
+        return slice(n + (j - 1) * mi, n + j * mi)
+    for j, Gj in ((nd, G0), (nd + 1, G1)):
+        if j == 0:
+            Acl[:n, :n] += -Gj @ K
+        else:
+            Acl[:n, ublock(j)] += Gj
+    # shift register: u_{k} = -K x_k goes to slot 1, slot j -> j+1
+    Acl[ublock(1), :n] = -K
+    for j in range(1, L):
+        Acl[ublock(j + 1), ublock(j)] = np.eye(mi)
+    return float(np.abs(np.linalg.eigvals(Acl)).max())

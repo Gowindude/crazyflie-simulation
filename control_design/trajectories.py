@@ -15,6 +15,12 @@ FIG8_SIZE = 1.0
 FIG8_RAMP = 2.0
 FIG8_LAPS = 2
 
+# the paper's hardware circle (step L, DL10): radius 0.8 m, 0.5 m/s, through the start point
+CIRCLE_R = 0.8
+CIRCLE_SPEED = 0.5
+CIRCLE_RAMP = 2.0
+CIRCLE_LAPS = 3
+
 
 def min_jerk(s):
     s = np.clip(s, 0, 1)
@@ -45,6 +51,16 @@ def fig8_position(t, speed):
     return np.array([FIG8_SIZE * np.sin(phase), FIG8_SIZE / 2 * np.sin(2 * phase), 0])
 
 
+def circle_position(t):
+    w = CIRCLE_SPEED / CIRCLE_R
+    if t < CIRCLE_RAMP:
+        s = t / CIRCLE_RAMP
+        phase = w * CIRCLE_RAMP * (s**3 - s**4 / 2)
+    else:
+        phase = w * (CIRCLE_RAMP / 2 + t - CIRCLE_RAMP)
+    return np.array([CIRCLE_R * (np.cos(phase) - 1), CIRCLE_R * np.sin(phase), 0])
+
+
 def position(test, t, speed):
     if test == "step_x":
         return np.array([STEP_SIZE * (t >= STEP_TIME), 0, 0])
@@ -56,6 +72,8 @@ def position(test, t, speed):
         return waypoint_position(t)
     if test == "fig8":
         return fig8_position(t, speed)
+    if test == "circle":
+        return circle_position(t)
     return np.zeros(3)
 
 
@@ -81,4 +99,6 @@ def duration(test, speed=1.0):
     if test == "fig8":
         w = speed / (np.sqrt(2) * FIG8_SIZE)
         return FIG8_RAMP + FIG8_LAPS * 2 * np.pi / w
+    if test == "circle":
+        return CIRCLE_RAMP + CIRCLE_LAPS * 2 * np.pi * CIRCLE_R / CIRCLE_SPEED
     return 5.0

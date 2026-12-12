@@ -51,6 +51,37 @@ PROFILES = {
         # default gust re-sized at T/W 1.54 (step RR, RR3.1): peak |x|_Q 3.04 at hover, no saturation
         "gust": ((0.15, 0.0, 0.0), 0.1),
     },
+    # Step L: the paper's lab setup (claude/REQUIREMENTS.md step L, claude/LAB_SETUP_NOTES.md). Off-board
+    # controller on a PC sends [roll, pitch, yaw rate, thrust] setpoints over a radio to the stock firmware
+    # attitude loop (firmware.py); sensing is Vicon (vicon.py). The controller never sees motor commands.
+    "cf21_vicon": {
+        "mass": 0.027,                  # paper: CF2.1 with Marker deck, 27 g (DL2); weigh in the lab
+        "arm": 0.0325, "inertia": FORSTER_INERTIA,
+        "k_f": 2.02e-08, "k_m": 1.4847e-10, "w_max": 2760,
+        "thrust_cap": 0.12,             # N per motor, THRUST_MAX with battery compensation on (DL2)
+        "motor_tau": 0.070,
+        "dt": 0.002,                    # Webots step and firmware attitude/rate loop, 500 Hz (DL3)
+        "sensing": None,                # the onboard estimator is not used; see "lab"
+        "lab": {
+            "outer_dt": 0.010,          # off-board controller, 100 Hz (DL3, inferred, confirm in the lab)
+            "vicon_rate": 100.0,        # Hz (DL3)
+            "vicon_pos_std": 0.0003,    # m per axis (DL4, assumed)
+            "vicon_att_std": 0.1,       # deg per axis (DL4, assumed)
+            "vicon_latency": 0.005,     # s (DL4, assumed)
+            "radio_delay": 0.010,       # s, PC to drone (DL4, assumed)
+            "vel_lpf": 15.0,            # Hz, first-order low-pass on the finite difference (DL5)
+            "gyro_std": 0.22,           # deg/s per 500 Hz sample: BMI088 0.014 deg/s/sqrt(Hz) at 250 Hz bandwidth
+            "att_onboard_std": 0.0,     # deg white noise on the onboard attitude the firmware sees. 0: the onboard
+                                        # estimate is gyro-integrated and smooth; white noise here is amplified
+                                        # ~1500x by the yaw angle D term (kd 0.35 / 2 ms) into 4% motor jitter
+            "fw_yaw_sign": 1,           # firmware yaw output sign for this proto's rotor directions (firmware.py)
+            "angle_clamp": 10.0,        # deg (DL11)
+            "workspace": ((-2.0, 2.0), (-2.0, 2.0), (0.1, 1.5)),   # m, world frame (DL11; x, y widened from
+                                        # +-1.5 on 2026-12-11: the circle through the start spans x -1.6 to 0)
+        },
+        "world": "crazyflie_world_lab.wbt", "proto": "CrazyflieLab.proto",
+        "gust": ((0.15, 0.0, 0.0), 0.1),
+    },
 }
 DEFAULT = "cf21_lighthouse"
 
