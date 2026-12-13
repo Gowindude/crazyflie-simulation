@@ -225,3 +225,63 @@ def test_circle_reference():
     assert np.allclose(r[t > 3], 0.8, atol=1e-9)
     v = np.array([np.linalg.norm(reference("circle", ti)[1]) for ti in t[t > 3]])
     assert np.allclose(v, 0.5, atol=1e-3)
+
+
+# ---------- L5.1: radio delay scale, jitter, loss, outages ----------
+
+def test_L5_1_radio_jitter_in_order_and_bounded():
+    r = ll.Radio(0.02, jitter=0.01, seed=4)
+    sent = [k * 0.01 for k in range(2000)]
+    for t in sent:
+        r.send(t, (t,))
+    got = r.deliver(1e9)
+    ts = [g[0] for g in got]
+    assert ts == sorted(ts) and len(got) == len(sent)
+    lat = np.array([a - s for s, _, a in r.log])
+    assert lat.min() >= 0.02 - 1e-12 and lat.max() <= 0.03 + 0.01 + 1e-12   # in-order can add at most one gap
+    assert np.mean(lat) == pytest.approx(0.025, abs=0.002)
+
+
+def test_L5_1_radio_loss_rate():
+    r = ll.Radio(0.01, loss=0.05, seed=5)
+    n = 100000
+    for k in range(n):
+        r.send(k * 0.01, (k,))
+    assert len(r.deliver(1e9)) / n == pytest.approx(0.95, abs=0.01 * 0.95)
+
+
+def test_L5_1_radio_outage_drops_everything_in_the_gap():
+    r = ll.Radio(0.01, outages=[(1.0, 0.3)])
+    for k in range(300):
+        r.send(k * 0.01, (k,))
+    got = [g[0] for g in r.deliver(1e9)]
+    assert not any(1.0 - 1e-9 <= t < 1.3 - 1e-9 for t in got)
+    assert len(got) == 300 - 30
+
+
+def test_L5_1_radio_seeded():
+    a, b = ll.Radio(0.01, jitter=0.01, loss=0.05, seed=9), ll.Radio(0.01, jitter=0.01, loss=0.05, seed=9)
+    for k in range(500):
+        a.send(k * 0.01, (k,)), b.send(k * 0.01, (k,))
+    assert a.deliver(1e9) == b.deliver(1e9)
+
+
+# ---------- L5.5 (offline half): trim error offset prediction ----------
+
+@pytest.mark.parametrize("e", [-0.10, -0.05, 0.05, 0.10])
+def test_L5_5_offset_prediction(e):
+    """Model mass m (1 + e): the hover command m (1 + e) g is off by e m g, and the LQR's z gain closes it
+    at a steady offset z = e m g / K_zz (designed with the model mass). Checked on the linear true plant."""
+    m_true = P["mass"]
+    mod = lab_lqr.design(P, tau_att=0.108, mass=m_true * (1 + e))
+    tru = lab_lqr.design(P, tau_att=0.108)
+    K = mod["K"]
+    x = np.zeros(8)
+    for _ in range(3000):
+        dT = (m_true * (1 + e) - m_true) * 9.81 - K[2] @ x     # thrust deviation the plant sees from trim
+        u = -K @ x
+        u[2] = dT
+        x = tru["Ad"] @ x + tru["Bd"] @ u
+    pred = lab_lqr.trim_offset(P, 0.108, e)
+    assert x[2] == pytest.approx(pred, rel=1e-3)
+    assert np.sign(pred) == np.sign(e)

@@ -89,3 +89,11 @@ def delayed_rho(m, profile, mult):
     for j in range(1, L):
         Acl[ublock(j + 1), ublock(j)] = np.eye(mi)
     return float(np.abs(np.linalg.eigvals(Acl)).max())
+
+
+def trim_offset(profile, tau_att, e):
+    """Steady altitude offset when the model mass is (1 + e) times the true mass (L5.5, DL13): the hover
+    command is off by e m g and the z gain of the LQR designed with the model mass closes it."""
+    m_true = profile["mass"]
+    K = design(profile, tau_att, mass=m_true * (1 + e))["K"]
+    return e * m_true * G / K[2, 2]

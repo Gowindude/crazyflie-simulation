@@ -33,7 +33,7 @@ assert hardware.PROFILE_NAME == "cf21_vicon", "the lab controller runs only on C
 LAB = P["lab"]
 DT = P["dt"]
 G = 9.81
-M = P["mass"]
+M_TRUE = P["mass"]
 
 TEST = os.environ.get("CF_TEST", "hover")
 SPEED = float(os.environ.get("CF_SPEED", 1.0))
@@ -43,6 +43,12 @@ ATT_STEP = float(os.environ.get("CF_ATT_STEP", 5.0))
 ATT_HOLD = float(os.environ.get("CF_ATT_HOLD", 1.0))
 ATT_STEP2 = float(os.environ.get("CF_ATT_STEP2", 0.0))     # att_both: pitch step (CF_ATT_STEP is roll)
 ONBOARD_NOISE = float(os.environ.get("CF_LAB_ONBOARD_NOISE", 1.0))   # 0 switches gyro noise off (diagnosis)
+# Step L addendum (L5, DL12 to DL14). Unset = nominal, and the nominal run is unchanged bit for bit.
+DELAY_SCALE = float(os.environ.get("CF_LAB_DELAY_SCALE", 1.0))
+JITTER = float(os.environ.get("CF_LAB_JITTER", 0.0))          # s, extra uniform delay per packet
+LOSS = float(os.environ.get("CF_LAB_LOSS", 0.0))              # fraction of packets dropped
+OUTAGE = os.environ.get("CF_LAB_OUTAGE")                      # "start,duration" s
+MASS_SCALE = float(os.environ.get("CF_LAB_MASS_SCALE", 1.0))  # model mass / true mass
 OPEN_LOOP = TEST in ("att_roll", "att_pitch", "att_both", "hover_open")
 RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "claude", "runs")
 
@@ -87,11 +93,15 @@ vicon = Vicon(LAB, DT, seed=SEED)
 onboard_rng = np.random.default_rng(SEED + 1000)
 fw = StockFirmware(P, unlocked_hover=True)
 motor_lag = MotorLag(P["motor_tau"], DT, w0=hardware.hover_speed(P))
-radio = Radio(LAB["radio_delay"])
+outages = [tuple(float(v) for v in OUTAGE.split(","))] if OUTAGE else []
+radio = Radio(LAB["radio_delay"] * DELAY_SCALE, jitter=JITTER, loss=LOSS, outages=outages, seed=SEED + 2000)
+from gusts import parse, force_at
+GUST = parse(os.environ.get("CF_GUST"))
 
 # ---- controller side ----
 TAU_ATT = attitude_tau()
-ctrl = design(P, TAU_ATT)
+M = M_TRUE * MASS_SCALE          # what the controller believes the mass is (DL13)
+ctrl = design(P, TAU_ATT, mass=M)
 K = ctrl["K"]
 NXO = K.shape[1]
 velf = VelocityFilter(LAB["vel_lpf"])
@@ -169,6 +179,9 @@ while robot.step(timestep) != -1:
     w_act = motor_lag.step(w)
     for i, mo in enumerate(motors):
         mo.setVelocity((-1 if i % 2 == 0 else 1) * w_act[i])
+    gust = force_at(GUST, t)
+    if gust.any():
+        body.addForce(gust.tolist(), False)
 
     if log:
         sp = fw.active_setpoint(t) or (0.0, 0.0, 0.0, 0)

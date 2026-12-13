@@ -34,17 +34,32 @@ def pack(roll, pitch, yawrate, thrust):
 
 
 class Radio:
-    def __init__(self, delay):
-        self.delay = delay
-        self.queue = []
+    """Delivers each packet `delay` (+ uniform 0..jitter) after it is sent, in order (a packet never
+    overtakes an earlier one); drops a fraction `loss` at random and everything sent inside an outage
+    window (start, duration). Seeded (L5.1, DL12)."""
+
+    def __init__(self, delay, jitter=0.0, loss=0.0, outages=(), seed=0):
+        self.delay, self.jitter, self.loss, self.outages = delay, jitter, loss, list(outages)
+        self.rng = np.random.default_rng(seed)
+        self.queue = []          # (arrival time, time sent, packet)
+        self.last_arrival = -np.inf
+        self.log = []            # (time sent, packet, arrival) of every packet that was not dropped
 
     def send(self, t, packet):
-        self.queue.append((t, packet))
+        if any(s - 1e-9 <= t < s + d - 1e-9 for s, d in self.outages):
+            return
+        if self.loss and self.rng.random() < self.loss:
+            return
+        arrival = t + self.delay + (self.rng.uniform(0, self.jitter) if self.jitter else 0.0)
+        arrival = max(arrival, self.last_arrival)
+        self.last_arrival = arrival
+        self.queue.append((arrival, t, packet))
+        self.log.append((t, packet, arrival))
 
     def deliver(self, t):
-        """Packets whose delay has elapsed by time t, oldest first, as (time sent, packet)."""
-        out = [q for q in self.queue if t + 1e-9 >= q[0] + self.delay]
-        self.queue = [q for q in self.queue if t + 1e-9 < q[0] + self.delay]
+        """Packets that have arrived by time t, oldest first, as (time sent, packet)."""
+        out = [(s, p) for a, s, p in self.queue if t + 1e-9 >= a]
+        self.queue = [q for q in self.queue if t + 1e-9 < q[0]]
         return out
 
 
