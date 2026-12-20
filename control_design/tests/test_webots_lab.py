@@ -27,7 +27,9 @@ LAB = P["lab"]
 DT = P["dt"]
 G = 9.81
 CLEAN = {"CF_STEP_SIZE": None, "CF_ATT_STEP": None, "CF_ATT_STEP2": None, "CF_ATT_TAU": None,
-         "CF_LAB_ONBOARD_NOISE": None, "CF_SEED": None}
+         "CF_LAB_ONBOARD_NOISE": None, "CF_SEED": None,
+         "CF_LAB_VEL": "diff", "CF_LAB_ATT_GAIN": None,
+         "CF_LAB_POS_TOL": "0.1"}  # step L records: differenced velocity (DM2), 0.1 m tuning (DM8)
 SIZES = [2.0, 5.0, 10.0]
 RNG = np.random.default_rng(11)
 COMBINED = [tuple(np.round(RNG.uniform(-10, 10, 2), 1)) for _ in range(3)]

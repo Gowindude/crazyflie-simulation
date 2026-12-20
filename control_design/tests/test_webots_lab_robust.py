@@ -22,7 +22,9 @@ P = hardware.PROFILES["cf21_vicon"]
 SEEDS = [0, 1, 2]
 CLEAN = {"CF_STEP_SIZE": None, "CF_ATT_STEP": None, "CF_ATT_STEP2": None, "CF_ATT_TAU": None,
          "CF_LAB_ONBOARD_NOISE": None, "CF_LAB_DELAY_SCALE": None, "CF_LAB_JITTER": None, "CF_LAB_LOSS": None,
-         "CF_LAB_OUTAGE": None, "CF_LAB_MASS_SCALE": None, "CF_GUST": None, "CF_SEED": None}
+         "CF_LAB_OUTAGE": None, "CF_LAB_MASS_SCALE": None, "CF_GUST": None, "CF_SEED": None,
+         "CF_LAB_VEL": "diff", "CF_LAB_ATT_GAIN": None,
+         "CF_LAB_POS_TOL": "0.1"}  # step L records: differenced velocity (DM2), 0.1 m tuning (DM8)
 OUT_START = 12.0
 GUST_HOVER, GUST_CIRCLE = 3.0, 12.0
 FORCE, DUR = P["gust"]
@@ -104,7 +106,7 @@ def test_L5_4_outage(logs, gap):
 
 @pytest.mark.parametrize("e", MASS_E)
 def test_L5_5_trim_offset(logs, e):
-    pred = lab_lqr.trim_offset(P, float(logs[("hover", f"lab_rb_mass{e:+.2f}")]["tau_att"][0]), e)
+    pred = lab_lqr.trim_offset(P, float(logs[("hover", f"lab_rb_mass{e:+.2f}")]["tau_att"][0]), e, pos_tol=0.1)
     h = logs[("hover", f"lab_rb_mass{e:+.2f}")]
     s = logs[("step_z", f"lab_rb_mass{e:+.2f}")]
     off_h = h["z"][window(h, 5, 10)].mean()

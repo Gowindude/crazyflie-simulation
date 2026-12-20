@@ -16,6 +16,8 @@ from firmware import (INT16_MAX, PID, StockFirmware, legacy_mix, thrust_newtons,
                       MIN_THRUST_U16)
 import lab_link as ll
 import lab_lqr
+
+STEP_L_POS_TOL = 0.1   # step L was designed and recorded at 0.1 m (step M DM8 retunes the default to 0.2)
 from trajectories import duration, position, reference
 from vicon import Vicon
 
@@ -177,7 +179,7 @@ def test_velocity_filter_tracks_a_ramp():
 
 @pytest.mark.parametrize("tau", [0.0, 0.1, 0.2])
 def test_L3_3_lqr_stable_with_pipeline_delay(tau):
-    m = lab_lqr.design(P, tau_att=tau)
+    m = lab_lqr.design(P, tau_att=tau, pos_tol=STEP_L_POS_TOL)
     for mult in (0, 1, 2):
         assert lab_lqr.delayed_rho(m, P, mult) < 1, f"tau {tau} delay x{mult}"
 
@@ -273,8 +275,8 @@ def test_L5_5_offset_prediction(e):
     """Model mass m (1 + e): the hover command m (1 + e) g is off by e m g, and the LQR's z gain closes it
     at a steady offset z = e m g / K_zz (designed with the model mass). Checked on the linear true plant."""
     m_true = P["mass"]
-    mod = lab_lqr.design(P, tau_att=0.108, mass=m_true * (1 + e))
-    tru = lab_lqr.design(P, tau_att=0.108)
+    mod = lab_lqr.design(P, tau_att=0.108, mass=m_true * (1 + e), pos_tol=STEP_L_POS_TOL)
+    tru = lab_lqr.design(P, tau_att=0.108, pos_tol=STEP_L_POS_TOL)
     K = mod["K"]
     x = np.zeros(8)
     for _ in range(3000):
@@ -282,6 +284,6 @@ def test_L5_5_offset_prediction(e):
         u = -K @ x
         u[2] = dT
         x = tru["Ad"] @ x + tru["Bd"] @ u
-    pred = lab_lqr.trim_offset(P, 0.108, e)
+    pred = lab_lqr.trim_offset(P, 0.108, e, pos_tol=STEP_L_POS_TOL)
     assert x[2] == pytest.approx(pred, rel=1e-3)
     assert np.sign(pred) == np.sign(e)

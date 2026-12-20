@@ -38,6 +38,19 @@ def min_thrust_u16(thrust_max):
 MIN_THRUST_U16 = min_thrust_u16(0.12)
 
 
+def scaled_gains(s, gains=CF2_GAINS):
+    """Step M mismatch (DM3): roll and pitch attitude kp and ki scaled by s (on a real Crazyflie these are
+    the runtime parameters pid_attitude.roll_kp, roll_ki, pitch_kp, pitch_ki). kd, i-limits, the rate loop
+    and yaw are untouched. s = 1 returns the stock table itself."""
+    if s == 1.0:
+        return gains
+    out = dict(gains)
+    for name in ("roll", "pitch"):
+        kp, ki, kd, il = gains[name]
+        out[name] = (kp * s, ki * s, kd, il)
+    return out
+
+
 def wrap180(a):
     if a > 180.0:
         return a - 360.0

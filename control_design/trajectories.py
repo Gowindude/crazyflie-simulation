@@ -7,6 +7,17 @@ STEP_TIME = 1.0
 STEP_SIZE = float(os.environ.get("CF_STEP_SIZE", 0.5))
 YAW_STEP = float(os.environ.get("CF_YAW_STEP", 0.5))
 
+# Step M flight `step_seq_lab` (DM13): (time s, axis 0 x / 1 y, size m) setpoint steps. The first anchors the
+# excursion and starts the 16 s of probing (always mode); the later ones are scored, 3 s each.
+SEQ_LAB_STEPS = [(1.0, 0, 0.1), (18.0, 0, -0.1), (21.0, 1, 0.1), (24.0, 1, -0.1), (27.0, 0, 0.1)]
+SEQ_LAB_END = 30.0
+SEQ_LAB_SCORE = 3.0
+# Step M addendum 3 flight `step_seq_lab_long` (DM22): the same anchor and scored steps, with room for 64 s of
+# probing (CF_LEARN_TPE=64, DM21) before the first scored step.
+SEQ_LONG_STEPS = [(1.0, 0, 0.1), (66.0, 0, -0.1), (69.0, 1, 0.1), (72.0, 1, -0.1), (75.0, 0, 0.1)]
+SEQ_LONG_END = 78.0
+SEQ_STEPS = {"step_seq_lab": SEQ_LAB_STEPS, "step_seq_lab_long": SEQ_LONG_STEPS}
+
 SEGMENT_TIME = 2.0
 HOLD_TIME = 1.0
 WAYPOINTS = [(0, 0, 0), (1, 0, 0), (1, 1, 0.5), (0, 1, 0.5), (0, 0, 0)]
@@ -68,6 +79,11 @@ def position(test, t, speed):
         return np.array([0, STEP_SIZE * (t >= STEP_TIME), 0])
     if test == "step_z":
         return np.array([0, 0, STEP_SIZE * (t >= STEP_TIME)])
+    if test in SEQ_STEPS:
+        p = np.zeros(3)
+        for ts, axis, size in SEQ_STEPS[test]:
+            p[axis] += size * (t >= ts)
+        return p
     if test == "waypoints":
         return waypoint_position(t)
     if test == "fig8":
@@ -92,6 +108,10 @@ def reference(test, t, speed=1.0, h=0.001):
 
 
 def duration(test, speed=1.0):
+    if test == "step_seq_lab":
+        return SEQ_LAB_END
+    if test == "step_seq_lab_long":
+        return SEQ_LONG_END
     if test.startswith("step"):
         return 5.0
     if test == "waypoints":

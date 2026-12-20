@@ -21,6 +21,9 @@ STEPS = ["step_x", "step_y", "step_z", "step_yaw"]
 FIG8_SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
 
 
+SIDE_FILES = (".learn.npz", ".learn.json")
+
+
 def run(test, speed=1.0, label="base", env=None, port=1240):
     """Runs one test headless against the real world file, returns the log path.
     env: extra variables for this run on top of os.environ; a value of None removes that variable."""
@@ -40,13 +43,17 @@ def run(test, speed=1.0, label="base", env=None, port=1240):
     # fly into a .part file and rename only once Webots exits, so a killed or timed-out run never leaves a
     # partial log that CF_REUSE_LOGS would later take as finished
     part = path + ".part"
-    if os.path.exists(part):
-        os.remove(part)
+    for f in [part] + [b + x for b in (part, path) for x in SIDE_FILES]:
+        if os.path.exists(f):
+            os.remove(f)
     full.update(CF_TEST=test, CF_SPEED=str(speed), CF_LOG=part)
     world = os.path.join(WORLDS, hardware.get(full.get("CF_PROFILE", hardware.DEFAULT))["world"])
     subprocess.run([WEBOTS, "--batch", "--mode=fast", "--no-rendering", "--minimize", f"--port={port}", world],
                    env=full, timeout=TIMEOUT + 30 * duration(test, speed), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.replace(part, path)
+    for x in SIDE_FILES:                     # controller side files written next to the log (step M5.2)
+        if os.path.exists(part + x):
+            os.replace(part + x, path + x)
     return path
 
 

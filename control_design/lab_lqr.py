@@ -14,7 +14,7 @@ import numpy as np
 from scipy.linalg import expm, solve_discrete_are
 
 G = 9.81
-POS_TOL = float(os.environ.get("CF_LAB_POS_TOL", 0.1))       # m
+POS_TOL = float(os.environ.get("CF_LAB_POS_TOL", 0.2))       # m (step M DM8; step L records pin 0.1)
 VEL_TOL = float(os.environ.get("CF_LAB_VEL_TOL", 0.5))       # m/s
 ATT_TOL = float(os.environ.get("CF_LAB_ATT_TOL", 0.17))      # rad, state weight on phi, theta
 CMD_TOL = float(os.environ.get("CF_LAB_CMD_TOL", 0.17))      # rad, angle command (10 deg, the DL11 clamp)
@@ -41,18 +41,19 @@ def zoh(A, B, dt):
     return M[:n, :n], M[:n, n:]
 
 
-def weights(n, mass):
-    q = [1 / POS_TOL**2] * 3 + [1 / VEL_TOL**2] * 3 + ([1 / ATT_TOL**2] * 2 if n == 8 else [])
+def weights(n, mass, pos_tol=None):
+    pos_tol = POS_TOL if pos_tol is None else pos_tol
+    q = [1 / pos_tol**2] * 3 + [1 / VEL_TOL**2] * 3 + ([1 / ATT_TOL**2] * 2 if n == 8 else [])
     R = np.diag([1 / CMD_TOL**2, 1 / CMD_TOL**2, 1 / (0.5 * mass * G)**2])
     return np.diag(q), R
 
 
-def design(profile, tau_att, dt=None, mass=None):
+def design(profile, tau_att, dt=None, mass=None, pos_tol=None):
     dt = profile["lab"]["outer_dt"] if dt is None else dt
     mass = profile["mass"] if mass is None else mass
     Ac, Bc = continuous_model(mass, tau_att)
     Ad, Bd = zoh(Ac, Bc, dt)
-    Q, R = weights(Ac.shape[0], mass)
+    Q, R = weights(Ac.shape[0], mass, pos_tol)
     P = solve_discrete_are(Ad, Bd, Q, R)
     K = np.linalg.solve(R + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
     return {"Ac": Ac, "Bc": Bc, "Ad": Ad, "Bd": Bd, "P": P, "K": K, "Q": Q, "R": R, "dt": dt,
@@ -91,9 +92,9 @@ def delayed_rho(m, profile, mult):
     return float(np.abs(np.linalg.eigvals(Acl)).max())
 
 
-def trim_offset(profile, tau_att, e):
+def trim_offset(profile, tau_att, e, pos_tol=None):
     """Steady altitude offset when the model mass is (1 + e) times the true mass (L5.5, DL13): the hover
     command is off by e m g and the z gain of the LQR designed with the model mass closes it."""
     m_true = profile["mass"]
-    K = design(profile, tau_att, mass=m_true * (1 + e))["K"]
+    K = design(profile, tau_att, mass=m_true * (1 + e), pos_tol=pos_tol)["K"]
     return e * m_true * G / K[2, 2]
