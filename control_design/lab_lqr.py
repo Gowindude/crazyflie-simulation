@@ -7,6 +7,10 @@ State, world-aligned (yaw is held by the firmware, DL8):
 Input u = [phi_c, theta_c, T - m g] (rad, rad, N), Webots ENU signs: vx' = g theta, vy' = -g phi, vz' = T/m.
 
 Taran derives A and B himself (L3.2); tests/test_lab.py pins the entries he checks against.
+
+Step M addendum 4 (DM24, CF_LAB_MODEL=att2): second-order attitude with the rate as a state,
+    x = [x, y, z, vx, vy, vz, phi, theta, p, q], phi' = p, p' = wn^2 (phi_c - phi) - 2 zeta wn p (same for theta, q),
+Q the 8-state Bryson weights and 0 on p, q (continuous_model2, design2).
 """
 import os
 
@@ -35,6 +39,21 @@ def continuous_model(mass, tau_att):
     return A, B
 
 
+def continuous_model2(mass, wn, zeta):
+    """10-state model (DM24): the 8-state hover chain with each attitude axis second order, rate as a state."""
+    A = np.zeros((10, 10))
+    B = np.zeros((10, 3))
+    A[0, 3] = A[1, 4] = A[2, 5] = 1.0
+    A[3, 7], A[4, 6] = G, -G
+    B[5, 2] = 1.0 / mass
+    for ang, rate, inp in ((6, 8, 0), (7, 9, 1)):
+        A[ang, rate] = 1.0
+        A[rate, ang] = -wn ** 2
+        A[rate, rate] = -2.0 * zeta * wn
+        B[rate, inp] = wn ** 2
+    return A, B
+
+
 def zoh(A, B, dt):
     n, m = B.shape
     M = expm(np.block([[A, B], [np.zeros((m, n + m))]]) * dt)
@@ -58,6 +77,21 @@ def design(profile, tau_att, dt=None, mass=None, pos_tol=None):
     K = np.linalg.solve(R + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
     return {"Ac": Ac, "Bc": Bc, "Ad": Ad, "Bd": Bd, "P": P, "K": K, "Q": Q, "R": R, "dt": dt,
             "tau_att": tau_att, "mass": mass}
+
+
+def design2(profile, wn, zeta, dt=None, mass=None, pos_tol=None):
+    """Discrete LQR on the 10-state model (DM24); Q = the 8-state weights, 0 on the rates."""
+    dt = profile["lab"]["outer_dt"] if dt is None else dt
+    mass = profile["mass"] if mass is None else mass
+    Ac, Bc = continuous_model2(mass, wn, zeta)
+    Ad, Bd = zoh(Ac, Bc, dt)
+    Q8, R = weights(8, mass, pos_tol)
+    Q = np.zeros((10, 10))
+    Q[:8, :8] = Q8
+    P = solve_discrete_are(Ad, Bd, Q, R)
+    K = np.linalg.solve(R + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+    return {"Ac": Ac, "Bc": Bc, "Ad": Ad, "Bd": Bd, "P": P, "K": K, "Q": Q, "R": R, "dt": dt,
+            "tau_att": None, "wn": wn, "zeta": zeta, "mass": mass}
 
 
 def delayed_rho(m, profile, mult):

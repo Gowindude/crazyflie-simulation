@@ -23,8 +23,9 @@ from controller import Supervisor
 sys.path.append('../../../../control_design')
 import hardware
 from firmware import StockFirmware, scaled_gains
-from lab_link import Radio, Safety, ThrustPath, VelocityFilter, VelocityKF, pack, sent_command, to_cflib
-from lab_lqr import design
+from lab_link import (AttitudeFilter, GyroLog, Radio, Safety, ThrustPath, VelocityFilter, VelocityKF, pack,
+                      sent_command, to_cflib)
+from lab_lqr import design, design2
 from plant import MotorLag
 from trajectories import reference, duration
 
@@ -62,6 +63,20 @@ assert LEARN in ("off", "always", "switch")
 # learner (DM14), both on by default; "0" reproduces the step M addendum behavior.
 KF_THRUST_PATH = os.environ.get("CF_KF_THRUST_PATH", "1") == "1"
 LEARN_CORR = os.environ.get("CF_LEARN_CORR", "1") == "1"
+# Step M addendum 4 (DM24 to DM29). CF_LAB_MODEL: 8 (default, everything above unchanged) or att2 (10-state model
+# with the gyro rate, complementary attitude filter, KF sigma_a 0.02, plain least squares). CF_LAB_SYSID=1 (att2
+# estimator chain): fly the 8-state LQR with the probe and no learning, save identification data (DM25).
+# CF_ATT2_WN / CF_ATT2_ZETA override the identified model (oracle runs); otherwise claude/runs/lab_att2_id.json.
+MODEL = os.environ.get("CF_LAB_MODEL", "8")
+assert MODEL in ("8", "att2")
+ATT2 = MODEL == "att2"
+SYSID = os.environ.get("CF_LAB_SYSID") == "1"
+assert not SYSID or ATT2, "CF_LAB_SYSID needs CF_LAB_MODEL=att2"
+ATT2_WC = 1.0                     # rad/s, complementary filter crossover (DM27)
+ATT2_SIGMA_A = 0.02               # m/s^2, KF process noise in att2 mode (DM28)
+RATE_SIGN = np.array(P["lab"].get("gyro_euler_sign", (1.0, 1.0, 1.0)))   # Euler rate = sign * body rate (M9.7)
+if ATT2:
+    LEARN_CORR = False            # the corrected learner is 8-state only (DM29)
 OPEN_LOOP = TEST in ("att_roll", "att_pitch", "att_both", "hover_open")
 RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "claude", "runs")
 
@@ -76,6 +91,14 @@ def attitude_tau():
         with open(path) as f:
             return float(json.load(f)["tau"])
     return 0.15
+
+
+def att2_params():
+    if os.environ.get("CF_ATT2_WN"):
+        return float(os.environ["CF_ATT2_WN"]), float(os.environ["CF_ATT2_ZETA"])
+    with open(os.path.join(RUNS, "lab_att2_id.json")) as f:
+        d = json.load(f)
+    return float(d["wn"]), float(d["zeta"])
 
 
 def run_duration():
@@ -114,11 +137,24 @@ GUST = parse(os.environ.get("CF_GUST"))
 # ---- controller side ----
 TAU_ATT = attitude_tau()
 M = M_TRUE * MASS_SCALE          # what the controller believes the mass is (DL13)
-ctrl = design(P, TAU_ATT, mass=M)
+if ATT2 and not SYSID and not OPEN_LOOP:
+    WN, ZETA = att2_params()
+    ctrl = design2(P, WN, ZETA, mass=M)
+else:
+    WN = ZETA = float("nan")
+    ctrl = design(P, TAU_ATT, mass=M)
 K = ctrl["K"]
 NXO = K.shape[1]
+# att2: the design matrices as this process computed them, saved for exact offline recomputes (LAPACK in the Webots
+# Python can differ from the test Python in the last bits, M9.9)
+DESIGN = {"ctrl_" + k_: ctrl[k_] for k_ in ("K", "Ad", "Bd", "Q", "R")} if ATT2 and NXO == 10 else {}
 velf = VelocityFilter(LAB["vel_lpf"]) if VEL_SOURCE == "diff" else VelocityKF(
-    M, thrust_path=ThrustPath(LAB["radio_delay"], P["motor_tau"], 1.0 / LAB["vicon_rate"]) if KF_THRUST_PATH else None)
+    M, sigma_a=ATT2_SIGMA_A if ATT2 else 0.1,
+    thrust_path=ThrustPath(LAB["radio_delay"], P["motor_tau"], 1.0 / LAB["vicon_rate"]) if KF_THRUST_PATH else None)
+glog = GyroLog(LAB["radio_delay"]) if ATT2 else None
+attf = AttitudeFilter(ATT2_WC, LAB["vicon_rate"]) if ATT2 else None
+gl = np.zeros(3)                  # latest gyro log value the PC has (Euler-rate signs)
+att_f = np.zeros(3)
 thrust_cmd = M * G               # N, latest thrust command, the KF's known input
 safety = Safety(LAB["workspace"])
 # eta-tracking (M2.1) on the 8-state model at the outer rate, fed the model input du_m (Remark 8); passive
@@ -126,19 +162,26 @@ import lab_learning
 LEARN_TPE = float(os.environ.get("CF_LEARN_TPE", lab_learning.T_PE))   # probing length (s), DM21
 from mismatch import MismatchMonitor
 monitor = MismatchMonitor(x_min=lab_learning.X_MIN, Ad=ctrl["Ad"], Bd=ctrl["Bd"], qh=np.sqrt(np.diag(ctrl["Q"])),
-                          rh=np.sqrt(np.diag(ctrl["R"])), yaw_index=None) if NXO == 8 else None
+                          rh=np.sqrt(np.diag(ctrl["R"])), yaw_index=None) if NXO in (8, 10) else None
 mon = (0.0, 0.0, 0.0, False)
 learner = None
+if SYSID:
+    LEARN = "always"
 if LEARN != "off":
-    assert NXO == 8, "learning needs the 8-state model"
+    assert NXO in (8, 10), "learning needs the 8- or 10-state model"
     xi = None
     if LEARN == "switch":
-        with open(os.path.join(RUNS, "stepM_xi.json")) as f:
+        with open(os.path.join(RUNS, "stepM9_xi.json" if ATT2 else "stepM_xi.json")) as f:   # att2: addendum 5
             xi = float(json.load(f)["xi"])
     learner = lab_learning.make_learner(LEARN, xi, ctrl, seed=SEED, profile=P if LEARN_CORR else None,
                                        t_pe=LEARN_TPE)
+    if SYSID:                     # probe only: the "learned" gain is zero, so the model LQR keeps flying (DM25)
+        learner._learn = lambda X, U: (np.zeros_like(K), {})
+        sysrec = {k: [] for k in ("t", "vicon_att", "gyro_log", "u_sent", "att_true", "rates_true", "phase")}
     rec = {k: [] for k in ("t", "x", "x_true", "du_m", "du", "u_sent", "eta2", "den", "x_norm", "anchored",
                            "phase")}
+# att2 without a learner (addendum 5, M10.1, M10.6): float64 side file of the monitor's inputs and outputs
+side = {k: [] for k in ("t", "x", "du_m", "eta2", "den", "x_norm", "anchored")} if ATT2 and learner is None else None
 frame = None
 vel = np.zeros(3)
 cmd = (0.0, 0.0, 0.0, 0, False)
@@ -153,7 +196,8 @@ if log:
               "vic_x,vic_y,vic_z,vic_roll,vic_pitch,vic_yaw,evx,evy,evz,"
               "cmd_roll,cmd_pitch,cmd_thrust,clamped,sp_roll,sp_pitch,sp_thrust,delay,"
               "m1,m2,m3,m4,w_max,w_min,safety," + ",".join(f"xo{i}" for i in range(NXO)) +
-              ",du_phi,du_theta,du_T,tau_att,eta2,den,x_norm,anchored,phase\n")
+              ",du_phi,du_theta,du_T,tau_att,eta2,den,x_norm,anchored,phase" +
+              (",glog_p,glog_q,glog_r,gyro_x,gyro_y,gyro_z,attf_roll,attf_pitch" if ATT2 else "") + "\n")
 
 step = 0
 while robot.step(timestep) != -1:
@@ -172,6 +216,11 @@ while robot.step(timestep) != -1:
     f = vicon.read(t)
     if f is not None:
         frame = f
+        if ATT2:                  # DM26, DM27: gyro log and complementary filter replace the Vicon attitude
+            vicon_att_raw = frame["att"].copy()
+            gl = RATE_SIGN * glog.read(t)
+            att_f = attf.update(frame["att"], gl)
+            frame = dict(frame, att=att_f.copy())
         if VEL_SOURCE == "diff":
             vel = velf.update(frame["pos"], frame["t"])
         else:
@@ -199,12 +248,18 @@ while robot.step(timestep) != -1:
             a_b = rot(a_ref)
             phi_ref, theta_ref = -a_b[1] / G, a_b[0] / G
             x_o = np.concatenate([e, ev])
-            if NXO == 8:
+            if NXO >= 8:
                 x_o = np.concatenate([x_o, [frame["att"][0] - phi_ref, frame["att"][1] - theta_ref]])
+            if NXO == 10:
+                x_o = np.concatenate([x_o, RATE_SIGN[:2] * glog.read(t)[:2]])
             du_m = -(K @ x_o)
             if monitor is not None:
                 mon = monitor.update(x_o, du_m)
             du = du_m if learner is None else learner.step(t, x_o, du_m, *mon, frame["att"])
+            if side is not None:
+                for k_, v_ in (("t", t), ("x", x_o), ("du_m", du_m), ("eta2", mon[0]), ("den", mon[1]),
+                               ("x_norm", mon[2]), ("anchored", mon[3])):
+                    side[k_].append(np.array(v_, float))
             thrust_cmd = M * (G + a_ref[2]) + du[2]
             cmd = to_cflib(phi_ref + du[0], theta_ref + du[1], thrust_cmd, P)
             if learner is not None:
@@ -215,6 +270,12 @@ while robot.step(timestep) != -1:
                 rot_t = lambda v: np.array([v[0] * cyt + v[1] * syt, -v[0] * syt + v[1] * cyt, v[2]])
                 x_true = np.concatenate([rot_t(pos - origin - p_ref), rot_t(tvel - v_ref),
                                          [att[0] - phi_ref, att[1] - theta_ref]])
+                if NXO == 10:
+                    x_true = np.concatenate([x_true, RATE_SIGN[:2] * rates[:2]])
+                if SYSID:
+                    for k_, v_ in (("t", t), ("vicon_att", vicon_att_raw), ("gyro_log", gl), ("u_sent", u_sent),
+                                   ("att_true", att), ("rates_true", RATE_SIGN * rates), ("phase", learner.phase)):
+                        sysrec[k_].append(np.array(v_, float))
                 for k_, v_ in (("t", t), ("x", x_o), ("x_true", x_true), ("du_m", du_m), ("du", du),
                                ("u_sent", u_sent), ("eta2", mon[0]), ("den", mon[1]), ("x_norm", mon[2]),
                                ("anchored", mon[3]), ("phase", learner.phase)):
@@ -227,6 +288,8 @@ while robot.step(timestep) != -1:
         last_delay = t - ts
     att_ob = att + radians(LAB["att_onboard_std"]) * onboard_rng.standard_normal(3) * ONBOARD_NOISE
     rates_ob = rates + radians(LAB["gyro_std"]) * onboard_rng.standard_normal(3) * ONBOARD_NOISE
+    if ATT2:
+        glog.record(t, rates_ob)
     F = fw.step(t, att_ob, rates_ob)
     w = np.minimum(np.sqrt(F / P["k_f"]), P["w_max"])
     w_act = motor_lag.step(w)
@@ -241,24 +304,32 @@ while robot.step(timestep) != -1:
         if not OPEN_LOOP:
             p_ref = reference(TEST, t, SPEED)[0] if not safety.tripped else np.zeros(3)
         vp = (frame["pos"] - origin) if frame is not None else np.zeros(3)
-        va = frame["att"] if frame is not None else np.zeros(3)
+        va = (vicon_att_raw if ATT2 else frame["att"]) if frame is not None else np.zeros(3)   # raw Vicon
         values = [t, *(pos - origin), *p_ref, att[0], att[1], att[2] - yaw0, *tvel, *vp, va[0], va[1], va[2] - yaw0,
                   *vel, cmd[0], cmd[1], cmd[3], float(cmd[4]), sp[0], sp[1], sp[3], last_delay,
                   *fw.last_out, w.max(), w.min(), float(safety.tripped), *x_o, *du, TAU_ATT,
                   mon[0], mon[1], mon[2], float(mon[3]), (0 if learner is None else learner.phase)]
+        if ATT2:
+            values += [*gl, *(RATE_SIGN * rates), att_f[0], att_f[1]]
         log.write(",".join(f"{v:.6f}" for v in values) + "\n")
         if t >= run_duration():
             log.close()
+            if side is not None:
+                np.savez(LOG_PATH + ".side.npz", **{k_: np.array(v_) for k_, v_ in side.items()}, wn=WN, zeta=ZETA, **DESIGN)
             if learner is not None:
                 np.savez(LOG_PATH + ".learn.npz", **{k_: np.array(v_) for k_, v_ in rec.items()},
-                         U_rec=np.array(learner._U), X_rec=np.array(learner._X))
+                         U_rec=np.array(learner._U), X_rec=np.array(learner._X), **DESIGN)
                 with open(LOG_PATH + ".learn.json", "w") as f:
                     json.dump({"mode": LEARN, "xi": learner.xi, "seed": SEED, "t_switch": learner.t_switch,
                                "K_tilde": None if learner.K_tilde is None else learner.K_tilde.tolist(),
                                "data_spent": learner.data_spent, "fell_back": learner.fell_back,
                                "info": learner.info, "att_gain": ATT_GAIN, "tau_att": TAU_ATT,
                                "pos_tol": float(np.sqrt(1 / ctrl["Q"][0, 0])), "noise_corrected": LEARN_CORR,
-                               "kf_thrust_path": KF_THRUST_PATH, "t_pe": LEARN_TPE}, f, default=float)
+                               "kf_thrust_path": KF_THRUST_PATH, "t_pe": LEARN_TPE, "model": MODEL,
+                               "sysid": SYSID, "wn": WN, "zeta": ZETA}, f, default=float)
+                if SYSID:
+                    np.savez(LOG_PATH + ".sysid.npz", **{k_: np.array(v_) for k_, v_ in sysrec.items()},
+                             dt=LAB["outer_dt"], d=int(round(LAB["radio_delay"] / LAB["outer_dt"])))
             robot.simulationQuit(0)
             break
     step += 1

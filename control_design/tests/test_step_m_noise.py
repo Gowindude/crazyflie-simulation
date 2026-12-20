@@ -313,6 +313,8 @@ def closed_loop_learn(tau, noise_seed, probe_seed=0, warm=2.0, T=None, noisy=Tru
             for name, nm in models.items()}
 
 
+@pytest.mark.skip(reason="M7.4 withdrawn in step M addendum 3 (its criterion assumed the DM19 feedback effect is "
+                         "zero); replaced by M8.2's exact closed-loop prediction. Kept for the record.")
 @pytest.mark.parametrize("tau", [0.328, 0.524])
 def test_M7_4_closed_loop_consistency(tau):
     nm = ll.noise_model(P, CTRL["K"], S_TOL, U_TOL)

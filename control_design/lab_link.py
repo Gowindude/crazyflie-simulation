@@ -13,6 +13,8 @@
 """
 from math import cos, degrees, exp, pi, radians, sin
 
+from collections import deque
+
 import numpy as np
 
 UINT16_MAX = 65535
@@ -165,6 +167,44 @@ class VelocityKF:
             self.x[i] = self.x[i] + Kg * (pos[i] - self.x[i][0])
             self.P[i] = self.P[i] - np.outer(Kg, self.P[i][0, :])
         return self.x[:, 1].copy()
+
+
+class GyroLog:
+    """Step M addendum 4 (DM26): the firmware's gyro samples streamed to the PC over the radio log. record() takes
+    each onboard sample (the one the rate loop uses); read(t) returns the newest sample taken at or before
+    t - delay (zeros before the first one arrives)."""
+
+    def __init__(self, delay, keep=0.05):
+        self.delay, self.keep = delay, keep
+        self.buf = deque()
+        self.last = np.zeros(3)
+
+    def record(self, t, rates):
+        self.buf.append((t, np.array(rates, float)))
+
+    def read(self, t):
+        cut = t - self.delay + 1e-12
+        while self.buf and self.buf[0][0] <= cut:
+            self.last = self.buf.popleft()[1]
+        return self.last.copy()
+
+
+class AttitudeFilter:
+    """Step M addendum 4 (DM27): complementary attitude filter on the PC, run at each Vicon frame:
+    att <- (1 - a) (att + gyro / f) + a vicon, a = wc / f. Integrates the gyro log at high frequency, follows
+    Vicon below wc (rad/s). Starts at the first Vicon attitude. Body rates are used as Euler rates (small angles)."""
+
+    def __init__(self, wc, rate_hz):
+        self.a, self.f = wc / rate_hz, rate_hz
+        self.att = None
+
+    def update(self, vicon_att, gyro):
+        v = np.asarray(vicon_att, float)
+        if self.att is None:
+            self.att = v.copy()
+        else:
+            self.att = (1 - self.a) * (self.att + np.asarray(gyro, float) / self.f) + self.a * v
+        return self.att.copy()
 
 
 class Safety:

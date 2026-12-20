@@ -21,7 +21,7 @@ STEPS = ["step_x", "step_y", "step_z", "step_yaw"]
 FIG8_SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
 
 
-SIDE_FILES = (".learn.npz", ".learn.json")
+SIDE_FILES = (".learn.npz", ".learn.json", ".sysid.npz", ".side.npz")   # step M addenda 4, 5
 
 
 def run(test, speed=1.0, label="base", env=None, port=1240):

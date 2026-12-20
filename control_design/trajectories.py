@@ -16,7 +16,10 @@ SEQ_LAB_SCORE = 3.0
 # probing (CF_LEARN_TPE=64, DM21) before the first scored step.
 SEQ_LONG_STEPS = [(1.0, 0, 0.1), (66.0, 0, -0.1), (69.0, 1, 0.1), (72.0, 1, -0.1), (75.0, 0, 0.1)]
 SEQ_LONG_END = 78.0
-SEQ_STEPS = {"step_seq_lab": SEQ_LAB_STEPS, "step_seq_lab_long": SEQ_LONG_STEPS}
+# Step M addendum 4 flight `step_seq_lab_att2` (DM30): as step_seq_lab_long, but the anchor step is 0.15 m so its
+# ||x||_Q (0.75) clears x_min = 0.5; at 0.1 m it equals x_min exactly and anchoring is decided by noise.
+SEQ_ATT2_STEPS = [(1.0, 0, 0.15)] + SEQ_LONG_STEPS[1:]
+SEQ_STEPS = {"step_seq_lab": SEQ_LAB_STEPS, "step_seq_lab_long": SEQ_LONG_STEPS, "step_seq_lab_att2": SEQ_ATT2_STEPS}
 
 SEGMENT_TIME = 2.0
 HOLD_TIME = 1.0
@@ -110,7 +113,7 @@ def reference(test, t, speed=1.0, h=0.001):
 def duration(test, speed=1.0):
     if test == "step_seq_lab":
         return SEQ_LAB_END
-    if test == "step_seq_lab_long":
+    if test in ("step_seq_lab_long", "step_seq_lab_att2"):
         return SEQ_LONG_END
     if test.startswith("step"):
         return 5.0
