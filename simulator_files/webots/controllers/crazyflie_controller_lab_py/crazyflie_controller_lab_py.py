@@ -199,9 +199,70 @@ if log:
               ",du_phi,du_theta,du_T,tau_att,eta2,den,x_norm,anchored,phase" +
               (",glog_p,glog_q,glog_r,gyro_x,gyro_y,gyro_z,attf_roll,attf_pitch" if ATT2 else "") + "\n")
 
+# CF_MOVIE=<path.mp4>: record the run (needs Webots with rendering; presentation only, off by default)
+MOVIE = os.environ.get("CF_MOVIE")
+MOVIE_CAM = os.environ.get("CF_MOVIE_CAM") if MOVIE else None
+if MOVIE_CAM in ("fixed", "wide"):
+    # fixed camera (the world's viewpoint follows the drone, which hides the motion). fixed: close on the step
+    # area; wide: the whole demo_att2 path from above and behind
+    from scipy.spatial.transform import Rotation
+    p0 = np.array(body.getPosition())
+    if MOVIE_CAM == "fixed":
+        c = p0 + np.array([0.08, 0.04, 0.0])
+        cam = c + np.array([-0.45, -0.45, 0.25])
+    else:
+        c = p0 + np.array([0.0, 0.03, 0.0])
+        cam = c + np.array([0.0, -0.8, 0.75])
+    dvec = c - cam
+    yaw_c, pitch_c = np.arctan2(dvec[1], dvec[0]), np.arctan2(-dvec[2], np.hypot(dvec[0], dvec[1]))
+    rv = Rotation.from_euler("ZY", [yaw_c, pitch_c]).as_rotvec()
+    ang = float(np.linalg.norm(rv))
+    root = robot.getRoot().getField("children")
+    for i_ in range(root.getCount()):
+        nd = root.getMFNode(i_)
+        if nd.getTypeName() == "Viewpoint":
+            nd.getField("follow").setSFString("")
+            nd.getField("position").setSFVec3f(list(map(float, cam)))
+            nd.getField("orientation").setSFRotation(list(map(float, rv / ang)) + [ang])
+# CF_MOVIE_TRAIL="r,g,b": draw the drone's path (from CF_MOVIE_TRAIL_T0 s) and the reference path in gray
+TRAIL = None
+if MOVIE and os.environ.get("CF_MOVIE_TRAIL"):
+    TRAIL_T0 = float(os.environ.get("CF_MOVIE_TRAIL_T0", "0"))
+    rgb = os.environ["CF_MOVIE_TRAIL"].replace(",", " ")
+    origin_w = np.array(body.getPosition())
+    kids = robot.getRoot().getField("children")
+
+    def line_node(color, pts):
+        pt = ", ".join(f"{a:.5f} {b:.5f} {c_:.5f}" for a, b, c_ in pts)
+        idx = " ".join("0 0 -1" for _ in range(len(pts) - 1))
+        kids.importMFNodeFromString(-1, "Shape { castShadows FALSE appearance Appearance { material Material { "
+                                    f"diffuseColor {color} emissiveColor {color} }} }} geometry IndexedLineSet {{ "
+                                    f"coord Coordinate {{ point [ {pt} ] }} coordIndex [ {idx} ] }} }}")
+        g = kids.getMFNode(kids.getCount() - 1).getField("geometry").getSFNode()
+        return g.getField("coord").getSFNode().getField("point"), g.getField("coordIndex")
+
+    # reference path, drawn once (2 mm below the trail so the trail stays on top)
+    ts_ = np.arange(TRAIL_T0, run_duration(), 0.02)
+    ref_pts = [origin_w + reference(TEST, tt, SPEED)[0] - [0, 0, 0.002] for tt in ts_]
+    pf, cf = line_node("0.45 0.45 0.45", ref_pts)
+    for k_ in range(1, len(ref_pts)):
+        cf.setMFInt32(3 * (k_ - 1), k_ - 1); cf.setMFInt32(3 * (k_ - 1) + 1, k_)
+    n_tr = int((run_duration() - TRAIL_T0) / 0.04) + 5
+    TRAIL = {"n": 0, "N": n_tr, "fields": line_node(rgb, [origin_w] * n_tr)}
+
+if MOVIE:
+    robot.movieStartRecording(MOVIE, 1280, 720, 0, 90, int(os.environ.get("CF_MOVIE_ACCEL", "1")), False)
+
 step = 0
 while robot.step(timestep) != -1:
     t = robot.getTime()
+    if TRAIL is not None and t >= TRAIL_T0 + 0.04 * TRAIL["n"] - 1e-9 and TRAIL["n"] < TRAIL["N"]:
+        pf_, cf_ = TRAIL["fields"]
+        k_ = TRAIL["n"]
+        pf_.setMFVec3f(k_, list(map(float, body.getPosition())))
+        if k_ > 0:
+            cf_.setMFInt32(3 * (k_ - 1), k_ - 1); cf_.setMFInt32(3 * (k_ - 1) + 1, k_)
+        TRAIL["n"] = k_ + 1
     rpy = imu.getRollPitchYaw()
     att = np.array(rpy)
     rates = np.array(gyro.getValues())
@@ -330,6 +391,11 @@ while robot.step(timestep) != -1:
                 if SYSID:
                     np.savez(LOG_PATH + ".sysid.npz", **{k_: np.array(v_) for k_, v_ in sysrec.items()},
                              dt=LAB["outer_dt"], d=int(round(LAB["radio_delay"] / LAB["outer_dt"])))
+            if MOVIE:
+                robot.movieStopRecording()
+                while not robot.movieIsReady() and robot.step(timestep) != -1:
+                    pass
+                print("movie failed" if robot.movieFailed() else f"movie written: {MOVIE}")
             robot.simulationQuit(0)
             break
     step += 1
